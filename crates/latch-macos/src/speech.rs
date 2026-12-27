@@ -8,6 +8,7 @@
 //! its MLX backend (Apple GPU / Metal). Audio stays in memory; nothing is
 //! written to disk or sent anywhere. The model directory is read-only.
 
+#[cfg(feature = "speech")]
 use latch_core::metrics::word_error_rate;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;

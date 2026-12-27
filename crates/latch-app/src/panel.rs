@@ -6,7 +6,7 @@ use objc2::runtime::AnyObject;
 use objc2::{sel, MainThreadOnly};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSFont, NSPanel, NSScreen, NSStatusWindowLevel, NSTextField,
-    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 

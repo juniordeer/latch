@@ -93,6 +93,7 @@ jobs:
 
   full:
     name: Build full app — vision + Cohere speech (arm64)
+    needs: typed
     runs-on: macos-15
     timeout-minutes: 75
     steps:

@@ -14,7 +14,7 @@ use latch_core::gate::WorkflowGate;
 use latch_core::geometry::{Point, Rect};
 use latch_core::preview::{check_window_unchanged, WindowRef};
 use latch_core::resolve::{resolve_command, Resolution};
-use latch_core::vision::{vision_instruction, VisionModel};
+use latch_core::vision::vision_instruction;
 use latch_macos::hotkeys::{self, HotkeyEvent, HotkeyRegistration};
 use latch_macos::overlay::HighlightOverlay;
 use latch_macos::speech::{self, Recorder, SpeechEvent};
@@ -24,8 +24,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu,
-    NSMenuItem, NSModalResponse, NSOpenPanel, NSRunningApplication, NSStatusBar, NSStatusItem,
+    NSAlert, NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem, NSModalResponse,
+    NSOpenPanel, NSRunningApplication, NSStatusBar, NSStatusItem,
 };
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::CFRetained;
