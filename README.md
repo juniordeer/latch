@@ -1,183 +1,361 @@
-# Latch
+<div align="center">
+  <img src="docs/assets/latch-banner.svg" alt="Latch — offline-first, confirmation-first macOS desktop assistant" width="100%" />
+  <h3>Point. Speak. Preview. Confirm.</h3>
+  <p><strong>An offline-first, confirmation-first macOS desktop assistant for Apple Silicon —<br/>built with Rust, AppKit, and the Accessibility API.</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/Rust-1.80%2B-1f2937?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.80+" />
+    <img src="https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Speech%2014%2B-111827?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 13+, speech requires 14+" />
+    <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-0f172a?style=for-the-badge&logo=apple&logoColor=white" alt="Apple Silicon arm64" />
+    <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-22c55e?style=for-the-badge" alt="MIT OR Apache-2.0" />
+    <img src="https://img.shields.io/badge/Telemetry-none-ef4444?style=for-the-badge" alt="No telemetry" />
+    <img src="https://img.shields.io/badge/Stage-MVP-3b82f6?style=for-the-badge" alt="Stage MVP" />
+  </p>
+  <p>
+    <a href="#-quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
+    <a href="#-how-it-works"><strong>How it works</strong></a> &nbsp;·&nbsp;
+    <a href="#-models"><strong>Models</strong></a> &nbsp;·&nbsp;
+    <a href="#-benchmarks"><strong>Benchmarks</strong></a> &nbsp;·&nbsp;
+    <a href="#-docs"><strong>Docs</strong></a>
+  </p>
+</div>
 
-**Offline-first, confirmation-first macOS desktop assistant in Rust for Apple Silicon.**
+> [!IMPORTANT]
+> **Verification status.** Latch was authored and tested on a Linux arm64 host. `cargo test --workspace` passes (49 tests), and the macOS app, native layer, fixtures, and benchmark crate type-check against `aarch64-apple-darwin`. The Cohere speech module compiles against `cohere-transcribe-rs 2.0.1`, and the real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English test clip correctly through that crate's host CPU backend. **The macOS app itself — AppKit, TCC, MLX/Metal, `llama.cpp`, and the real benchmark runs — has not been executed here.** No benchmark numbers are claimed. See [Verification](#-verification).
 
-Type a command or hold a hotkey to speak. Latch locates the intended control with the macOS Accessibility API, dims nothing and changes nothing yet: it draws a native highlight around the control and waits. `⌥↩` confirms; `⌃⌥⌘.` (global Stop) cancels anything pending. Only after confirmation does Latch click, type, scroll, or focus.
+## ✨ Why Latch?
 
-- **Native, not a browser.** AppKit + CoreGraphics overlay, `AXUIElement` accessibility, Carbon global hotkeys. No Electron, no WebView, no bundled runtime.
-- **Typed commands need no models.** The default build is a small AX-only app. Models are optional Cargo features used only for push-to-talk and an opt-in vision fallback.
-- **Deterministic core.** One small command grammar, explicit scoring, and a hard rule: an ambiguous target or a changed active window cancels instead of guessing.
-- **Offline by default.** No cloud APIs, no telemetry, no continuous recording, no background screenshots. The optional vision client refuses any non-loopback URL. Screenshots are captured only on demand for the selected window; audio is kept in memory.
-- **Push-to-talk model:** [**Cohere Transcribe 2.0 Nano**](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (450M, Apache-2.0, 14 languages) through the Rust `cohere-transcribe-rs` 2.0.1 crate with its MLX/Metal backend on Apple Silicon.
+| 🖥️ Native, not a browser | 🎯 Deterministic by default |
+|:--|:--|
+| A real AppKit menu-bar app with `NSStatusItem`, an `NSPanel` command/HUD surface, and a click-through highlight overlay built from `NSWindow` + `CALayer`. No Electron, no WebView, no bundled runtime. | Typed commands are parsed by a tiny grammar and resolved against the focused window's Accessibility tree with explicit, inspectable scoring. No LLM is involved in the typed path. |
+| **🛡️ Safe by construction** | **📴 Offline by choice** |
+| Nothing clicks or types until you confirm. An ambiguous match, a moved window, a switched app, or a changed control cancels the pending action. Latch never guesses. | No cloud APIs, no telemetry, no update checks, no continuous recording, no background screenshots. Screenshots happen on demand for one window; audio lives in memory only. |
 
-> **Verification status.** The workspace was authored and tested on a Linux arm64 host. `cargo test --workspace` passes there; the macOS binaries (`latch-app`, both fixtures) type-check against `aarch64-apple-darwin` with `cargo check --target aarch64-apple-darwin`. The Cohere speech module compiles against `cohere-transcribe-rs 2.0.1`, and the real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English sample with the right transcript on the host using the crate's CPU/libtorch backend. **Nothing in this repository has been executed on macOS yet** (no AppKit, TCC, MLX/Metal or `llama.cpp` runtime was available here), and no benchmark numbers are claimed. `scripts/build-macos.sh` and `scripts/run-benchmark.sh` are the runnable hand-off for an Apple Silicon Mac.
+## 🧩 How it works
 
-## The workflow
+<div align="center">
+  <img src="docs/assets/workflow.svg" alt="The Latch workflow: Aim and invoke, Locate, Preview, Confirm" width="100%" />
+</div>
 
-1. **Aim at an allowlisted app.** Click its window, then press `⌥Space` (or choose *Open Latch* from the menu bar item). The panel records that frontmost app as the target. The MVP allowlist holds exactly **two explicitly selected apps**.
-2. **Say or type one command.** Type `click Save Draft` and press `↩`; or hold `⌥V`, speak, and release. Push-to-talk transcribes locally with Cohere Transcribe 2.0 Nano (`speech` feature + local model directory), strips trailing sentence punctuation, and submits the text.
-3. **Preview.** Latch activates the target app, reads only its focused window's accessibility tree, resolves the target, and highlights it with a click-through overlay. The target app stays frontmost and key. The HUD shows the command, the resolved control, and the confirm/stop shortcuts.
-4. **Confirm or cancel.** `⌥↩` re-checks the frontmost app, focused window, window geometry, and (for AX targets) the control itself. If anything changed while the preview was open, Latch cancels without acting. `⌃⌥⌘.` cancels from any state. Only then does the action execute.
+1. **Aim at an allowlisted app.** Click its window, then press <kbd>⌥</kbd><kbd>Space</kbd> — or choose **Open Latch** from the menu-bar item. Latch records that frontmost app as the target. The allowlist holds exactly **two explicitly selected apps**.
+2. **Say or type one command.** Type `click Save Draft` and press <kbd>↩</kbd>; or hold <kbd>⌥</kbd><kbd>V</kbd>, speak, and release. Push-to-talk transcribes locally with **Cohere Transcribe 2.0 Nano**, strips trailing sentence punctuation, and submits the text.
+3. **Preview.** Latch activates the target app, reads *only* its focused window's Accessibility tree, resolves one control, and draws a native blue highlight around it. The target app stays frontmost and key. The HUD shows the command, the resolved control, and the confirm/stop shortcuts.
+4. **Confirm or cancel.** <kbd>⌥</kbd><kbd>↩</kbd> re-checks the frontmost app, focused window, window geometry, and — for Accessibility targets — the control itself. If anything drifted, Latch cancels without acting. <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>.</kbd> cancels from any state. Only then does the action run.
 
-### Hotkeys
+### ⌨️ Hotkeys
 
 | Shortcut | Action |
-|---|---|
-| `⌥Space` | Open Latch's command panel |
-| hold `⌥V` | Push-to-talk (release to transcribe and submit) |
-| `⌥↩` | Confirm the pending preview |
-| `⌃⌥⌘.` | **Global Stop** — cancel a pending preview, in-flight vision request, recording, or transcription |
+|:--|:--|
+| <kbd>⌥</kbd> <kbd>Space</kbd> | Open Latch's command panel |
+| Hold <kbd>⌥</kbd> <kbd>V</kbd> | Push-to-talk — release to transcribe and submit |
+| <kbd>⌥</kbd> <kbd>↩</kbd> | **Confirm** the pending preview |
+| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>.</kbd> | **Global Stop** — cancel a preview, pending vision request, recording, or transcription |
 
-### Commands
+### 💬 Commands
 
-| Command | Behavior |
-|---|---|
-| `click <target>` (aliases `press`, `tap`) | Find an actionable control by title/description/identifier in the active window |
+| Command | What it does |
+|:--|:--|
+| `click <target>` · aliases `press`, `tap` | Find an actionable control by title, description, or identifier in the active window |
 | `focus <target>` | Focus a labelled editable text field |
-| `type <text>` or `type "<text>"` | Write text to the currently focused editable text field |
-| `scroll up\|down [by] [N] [lines]` | Scroll the unique scroll area; `N` defaults to 3, max 20. Digits or English number words (`three` … `twenty`) are accepted, so spoken “scroll down three” works |
+| `type <text>` · `type "<text>"` | Write text to the currently focused editable text field |
+| `scroll up\|down [by] [N] [lines]` | Scroll the unique scroll area; `N` defaults to 3, max 20. Digits or English number words (`three` … `twenty`) work, so spoken “scroll down three” is valid |
 
-One command at a time. Semicolons and newlines in `click`/`focus` are rejected rather than treated as multiple steps. Matching is case-insensitive with collapsed whitespace, prefers exact labels, then whole-word phrase matches, and **cancels on a tie**. `type` requires exactly one focused text field; `scroll` requires exactly one scroll area in the active window (otherwise it cancels as ambiguous).
+> **One command at a time.** Semicolons and newlines in `click`/`focus` are rejected rather than treated as multiple steps. Matching is case-insensitive with collapsed whitespace, prefers exact labels, then whole-word phrase matches, and **cancels on a tie**. `type` needs exactly one focused text field; `scroll` needs exactly one scroll area — otherwise Latch cancels as ambiguous.
 
-## Build and run on Apple Silicon
+## 🚀 Quick start
 
-Requirements: macOS 13+, Apple Silicon, Xcode Command Line Tools, Rust (`rustup target add aarch64-apple-darwin`).
+**Requirements:** macOS 13+, Apple Silicon, Xcode Command Line Tools, Rust with the `aarch64-apple-darwin` target.
 
 ```bash
-# Typed-only build: smallest app, no model runtime, no model downloads, macOS 13+.
+rustup target add aarch64-apple-darwin
+
+# Typed-only build: smallest app, no model runtime, no model downloads.
 ./scripts/build-macos.sh
 open dist/Latch.app
 ```
 
-Push-to-talk adds requirements: **macOS 14+**, full Xcode with the Metal toolchain, and `cmake` (the MLX C library is compiled during the build; the first build fetches MLX sources via CMake and needs network access once):
+On first launch, grant **Accessibility** access, then pick two apps via **Choose Allowed Apps…**. Full permission walkthrough: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
+```text
+click Save Draft        → highlight Save Draft → ⌥↩ → clicks it
+type "Quarterly plan"   → highlight Title      → ⌥↩ → writes the text
+focus Notes             → highlight Notes      → ⌥↩ → focuses it
+scroll down 3           → highlight log        → ⌥↩ → scrolls 3 lines
+```
+
+<details>
+<summary><b>🎙️ Enable push-to-talk — Cohere Transcribe 2.0 Nano</b></summary>
+
+<br/>
+
+Push-to-talk needs **macOS 14+**, full Xcode with the Metal toolchain, `cmake`, and the model directory (~914 MB). The MLX C library is compiled during the build; the first build fetches MLX via CMake and needs network access once.
 
 ```bash
 brew install cmake
 sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 xcodebuild -downloadComponent MetalToolchain
 
-./scripts/build-macos.sh --with-vision --with-speech --fixtures
+./scripts/fetch-models.sh speech          # CohereLabs/cohere-transcribe-2.0-nano
+./scripts/build-macos.sh --with-speech --fixtures
 ```
 
-- `--with-vision` compiles the local vision fallback client (still off in `config.json` until enabled or gated on).
-- `--with-speech` compiles push-to-talk (`cpal` microphone capture + `cohere-transcribe-rs` 2.0.1 with the MLX backend) and raises the bundle's minimum macOS version to 14.0.
-- `--fixtures` builds the two benchmark apps into `dist/fixtures/`.
+Set the model path in `~/Library/Application Support/Latch/config.json` (or pass `--speech-model-dir` when launching):
 
-`dist/Latch.app` is an ad-hoc signed, menu-bar-only (`LSUIElement`) app bundle. After it opens, select the two allowed apps from the Latch menu: **Choose Allowed Apps…**. The allowlist and all settings are stored at `~/Library/Application Support/Latch/config.json` (see `config/latch.example.json`). First-run permission steps are in [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
-
-If macOS does not show the Latch item, launch from Terminal to see diagnostics:
-
-```bash
-dist/Latch.app/Contents/MacOS/latch-app
+```json
+"speech": {
+  "model_dir": "/absolute/path/to/models/speech/cohere-transcribe-2.0-nano",
+  "language": "en",
+  "transcript_mode": "clean"
+}
 ```
 
-### Permissions
+Grant **Microphone** access on the first hold of <kbd>⌥</kbd><kbd>V</kbd>. Audio is recorded only while the key is held, resampled to 16 kHz mono in memory, transcribed locally, and never saved.
 
-| Permission | When it is needed |
-|---|---|
-| **Accessibility** | Always: read the focused window's AX tree, press/focus controls, write text values, post synthetic clicks/scroll events, draw/confirm previews |
-| **Screen Recording** | Only when the optional vision fallback is enabled and the AX tree has no matching control |
-| **Microphone** | Only when holding push-to-talk |
-| Input Monitoring | Not required: global shortcuts use Carbon `RegisterEventHotKey` through `global-hotkey` |
+</details>
 
-Details, Settings deep links, reset commands, and the ad-hoc signing caveat are in [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+<details>
+<summary><b>🧪 Build the full benchmark edition — vision + speech + fixtures</b></summary>
 
-## Optional models
-
-The default build is typed-only. The menu-bar app never downloads a model.
-
-- **Push-to-talk — Cohere Transcribe 2.0 Nano:**
-  - Model: [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache-2.0, 450M parameters, FastConformer encoder + Transformer decoder, 14 languages, verbatim/clean transcript modes, 10 ms word timestamps (not used by Latch).
-  - Runtime: [`cohere-transcribe-rs`](https://crates.io/crates/cohere-transcribe-rs) `2.0.1` (Apache-2.0, Second State) with `default-features = false, features = ["mlx"]` for Apple GPU/Metal. Listed in the model card's ecosystem section. No Python/PyTorch service is required at runtime.
-  - Download: `scripts/fetch-models.sh speech` fetches `config.json`, `processor_config.json`, `tokenizer.json`, `model.safetensors` into `models/speech/cohere-transcribe-2.0-nano/` (913,967,221 bytes ≈ 914 MB) with pinned SHA-256s. Enable with `--with-speech` and set `speech.model_dir` (or pass `--speech-model-dir`).
-  - Behavior: the model is preloaded in the background; recordings stay in memory, are resampled to 16 kHz mono, and are transcribed locally. `speech.transcript_mode` defaults to `"clean"` (drops fillers) and `speech.language` defaults to `"en"` (`"auto"` is supported). Because Cohere always punctuates and capitalizes, Latch strips trailing sentence punctuation before deterministic command parsing.
-- **Vision fallback (benchmark-gated):** AX is always tried first. Only when no accessible control matches a `click`/`focus` command, and only if `vision.mode` is `fallback`, Latch captures **that one window** on demand, sends it to a loopback-only OpenAI-compatible server, highlights the returned point, and still requires confirmation. The two candidates are **UI-TARS-2B-SFT** and **Qwen3-VL-2B-Instruct**, both Apache-2.0, both served locally by `llama.cpp`/Metal. Rationale, model cards, licenses, disk sizes and runtime trade-offs are in [docs/MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md).
-
-Vision ships only if it beats Accessibility-only on the same 20 tasks under pre-registered criteria (≥ +10 percentage points success and ≥ +2 tasks, wrong-target rate increase ≤ 5 points, p95 time to preview ≤ 6000 ms). `latch-bench gate` applies that rule and records the decision. Until the benchmark has been run on Apple Silicon, the default and recommended build keeps vision off.
-
-## Benchmarks
-
-Everything is scripted:
+<br/>
 
 ```bash
-# 1. Optional models (network is used only by this download script)
 ./scripts/fetch-models.sh all
-
-# 2. Build benchmark-capable app, fixtures and runner
 ./scripts/build-macos.sh --with-vision --with-speech --fixtures
 cargo build --release --target aarch64-apple-darwin -p latch-bench
-# also needs `llama-server` (llama.cpp with Metal) on PATH for vision runs
-
-# 3. Push-to-talk: 20 synthesized commands through Cohere Transcribe 2.0 Nano
-./scripts/run-speech-benchmark.sh
-
-# 4. 20 GUI tasks: AX-only, then AX + UI-TARS-2B-SFT, then AX + Qwen3-VL-2B-Instruct
-./scripts/run-benchmark.sh
-
-# 5. Read the generated artifacts
-cat benchmarks/results/cohere-transcribe-2.0-nano.json
-cat benchmarks/results/run-*/report.md
-cat benchmarks/results/run-*/gate.json
 ```
 
-The runner starts the two fixture apps, runs the real `dist/Latch.app` (automation JSONL protocol, same resolution/overlay/confirmation/execution code), measures wall-clock time to preview, samples peak RSS every 20 ms, verifies fixture state after every task, and writes raw JSON plus a Markdown report. Metrics and protocol are specified in [docs/BENCHMARK.md](docs/BENCHMARK.md). The task set: 15 AX-target tasks (click, type, focus, scroll across both fixtures) and 5 click tasks on controls drawn in a custom canvas and deliberately absent from the AX tree.
+Vision runs also need [`llama-server`](https://github.com/ggml-org/llama.cpp) (Metal build) on `PATH`; see [Benchmarks](#-benchmarks).
 
-`benchmarks/results/README.md` explains why no measured numbers are committed yet and exactly what a real run produces.
+</details>
 
-## Safety and privacy properties
+### 🔐 Permissions at a glance
 
-- **Confirm before acting** is enforced by `WorkflowGate` (`latch-core`): one preview token, one confirmation, execution only after re-validation. A second confirm is rejected.
-- **Cancel rather than guess** on equal-scoring AX matches, multiple focused text fields, multiple scroll areas, missing targets, or any frontmost-app / focused-window / window-frame / control-frame change during preview. A 30 ms main-loop tick watches the active window while a preview is pending.
-- **Two apps only.** The allowlist is validated to at most two distinct bundle IDs; commands in any other app are refused before preview.
-- **One step only.** No loops, no action history, no multi-step automation, no continuous recording.
-- **Screenshots:** only the selected window (`screencapture -l <CGWindowID> -o`), only on demand when AX has no match and vision fallback is enabled. The temporary PNG is read into memory and deleted immediately; it is never written anywhere else.
-- **Audio:** held in an in-memory `Vec<f32>` while the push-to-talk key is down; never saved. Cohere Transcribe is loaded only in a `--with-speech` build, and no speech model runs unless push-to-talk is used. No Speech Recognition framework, no cloud speech API.
-- **Network:** there is no network code in the typed-only build. The vision client is loopback-only (`127.0.0.1`, `localhost`, `::1`), rejects HTTPS, paths, userinfo and other hosts, and refuses non-loopback resolved addresses. Only the build-time `fetch-models.sh` script downloads models.
-- **No telemetry, no analytics, no update check.**
+| Permission | When Latch needs it |
+|:--|:--|
+| **Accessibility** | Always — read the focused window's AX tree, press/focus controls, write text values, post synthetic clicks/scrolls |
+| **Screen Recording** | Only when the optional vision fallback is enabled **and** AX found no matching control; one window, on demand |
+| **Microphone** | Only while holding push-to-talk |
+| Input Monitoring | **Not required** — global shortcuts use Carbon `RegisterEventHotKey` via `global-hotkey` |
 
-## MVP limits (on purpose)
+## 🛡️ Safety, privacy & the confirmation gate
 
-- Exactly two allowlisted apps; one command; one confirmation; click, type, scroll, focus.
-- `focus` is limited to editable text fields so the target is unambiguous.
-- `type` writes the `AXValue` of the focused text field; it does not synthesize per-character keyboard events.
-- `scroll` needs a unique `AXScrollArea`; if an app exposes several, the command cancels rather than guessing. There is no scroll-target syntax in this MVP.
-- Vision fallback is attempted only for `click` and `focus` commands and only after an AX `NotFound`; AX ambiguity cancels immediately and never asks a model.
-- Push-to-talk uses Cohere's chunked offline transcription, not streaming; each press records and transcribes after release. Spoken commands still have to match the small grammar once transcribed.
-- Conversations/chat UI, multi-monitor edge cases beyond screen selection, menu-bar item automation, and non-text controls for `focus` are out of scope.
-- Verified native behavior depends on macOS's TCC permissions and on each target app's AX implementation. The reproducible fixtures define the benchmark's 20 tasks, not all real-world apps.
+| Guardrail | How it works |
+|:--|:--|
+| **One preview → one confirmation** | `WorkflowGate` issues a single-use preview token. Confirmation atomically moves `Previewing → Executing`; stale tokens and double confirms are rejected. |
+| **Ambiguity cancels** | Two buttons called “Archive” (or two scroll areas, or two focused fields) produce `Ambiguous` and a cancellation — never a pick. |
+| **Drift cancels** | While a preview is pending, a 30 ms tick watches the frontmost app and window. At confirm time Latch re-checks the app, window ID, window frame, allowlist, and AX control frame. |
+| **Two apps, one step** | The allowlist is validated to at most two distinct bundle IDs. There are no loops, no action history, and no multi-step automation. |
+| **Screenshots are surgical** | Only the selected window (`screencapture -l <CGWindowID> -o`), only on demand, only after AX `NotFound`, and only if vision fallback is enabled. The temporary PNG is read into memory and deleted immediately. |
+| **Audio & network stay local** | Audio is an in-memory `Vec<f32>`; no file writer exists. The optional vision client accepts only `http://127.0.0.1`, `localhost`, or `[::1]`, and only the download script touches the network. |
 
-## Workspace
+> [!NOTE]
+> **Confirm is more than a button press.** Before executing, Latch re-validates that the target app is still frontmost, its focused `CGWindowID` and frame are unchanged, the target is still allowlisted, and — for AX targets — the control still reports the same role and a frame within 2.5 pt of the preview. Any mismatch cancels with no action.
 
+## 🧠 Models
+
+**Typed commands need no model at all.** Models are optional Cargo features; the app never downloads them. Rationale, licenses, model cards, disk sizes and runtime trade-offs live in [docs/MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md).
+
+### 🎙️ Push-to-talk — Cohere Transcribe 2.0 Nano
+
+| | |
+|:--|:--|
+| **Model** | [**CohereLabs/cohere-transcribe-2.0-nano**](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) — 450M parameters, FastConformer encoder + lightweight Transformer decoder (`cohere_asr_v2`) |
+| **License** | Apache-2.0 |
+| **Languages** | 14: `ar de el en es fr it ja ko nl pl pt vi zh`, with optional `auto` detection |
+| **Modes** | `clean` (default for commands; drops fillers) or `verbatim`; always punctuated |
+| **Runtime** | [`cohere-transcribe-rs`](https://crates.io/crates/cohere-transcribe-rs) `2.0.1` (Apache-2.0) with its **MLX / Metal** backend on Apple Silicon — in-process Rust, no Python/PyTorch service |
+| **Footprint** | 4 files · **913,967,221 bytes** (~914 MB / 872 MiB); upstream reports ~3.9 GB peak memory with MLX |
+| **Build** | `--with-speech` · macOS 14+ · full Xcode + Metal toolchain · `cmake` |
+| **Download** | `./scripts/fetch-models.sh speech` (SHA-256 pinned for every file) |
+
+Cohere always punctuates and capitalizes. Latch normalizes spoken transcripts before the strict parser (`Click Save Draft.` → `Click Save Draft`) and accepts English number words for scroll amounts. Model preload happens in the background; one model instance is shared behind a mutex; the mutex is held only while transcribing. Stop during recording or transcription discards the pending result.
+
+### 👁️ Vision fallback — benchmark-gated, off by default
+
+Accessibility is always tried first. Only when no accessible control matches a `click` or `focus` command — and only if `vision.mode = "fallback"` — Latch captures **one window** and asks a local model for a point. The point becomes a highlight and still requires confirmation. AX ambiguity never reaches the model.
+
+| Candidate | Role | Weights + projector | Total disk | License |
+|:--|:--|--:|--:|:--|
+| **UI-TARS-2B-SFT** | GUI-grounding specialist | 1,117.3 MB + 1,331.7 MB | 2.28 GiB | Apache-2.0 |
+| **Qwen3-VL-2B-Instruct** | Current lightweight general-VLM alternative | 1,107.4 MB + 819.4 MB | 1.79 GiB | Apache-2.0 |
+
+Both are served by a **loopback-only** `llama-server` (llama.cpp, Metal). The server's RSS and model disk size are measured and reported separately from the app. Vision is recommended only if the benchmark passes every gate criterion:
+
+| Gate | Threshold |
+|:--|:--|
+| Success-rate gain over Accessibility-only | **≥ +10 percentage points** |
+| Extra successful tasks | **≥ 2 of 20** |
+| Wrong-target-rate increase | **≤ +5 percentage points** |
+| p95 time to preview | **≤ 6,000 ms** |
+
+If no candidate passes, `gate.json` says `"ship_vision": false` and Latch stays typed-only.
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    subgraph APP["latch-app · native AppKit shell"]
+        direction TB
+        UI["Menu-bar item · command/HUD panel<br/>click-through highlight overlay"]
+        HK["Global hotkeys · Carbon via global-hotkey"]
+        CTRL["Workflow controller<br/>preview gate · generations · abort/confirm"]
+        UI --> CTRL
+        HK --> CTRL
+    end
+
+    subgraph CORE["latch-core · deterministic policy"]
+        direction TB
+        PARSE["Command parser<br/>+ spoken punctuation cleanup"] --> RESOLVE["AX resolver<br/>explicit scoring · ambiguity = cancel"]
+        RESOLVE --> GATE["WorkflowGate<br/>one preview → one confirm"]
+        DRIFT["Window drift checks"]
+    end
+
+    subgraph MAC["latch-macos · native facts and actions"]
+        direction TB
+        AX["Accessibility<br/>AXUIElement snapshot + writes"]
+        WIN["Window identity<br/>NSWorkspace + CGWindowList"]
+        INPUT["Input<br/>CGEvent click + line scroll"]
+        CAP["On-demand capture<br/>screencapture -l one window"]
+        ASR["Push-to-talk<br/>cpal + cohere-transcribe-rs"]
+    end
+
+    subgraph LOCAL["Local-only optional backends"]
+        direction TB
+        LLAMA["llama-server · 127.0.0.1<br/>UI-TARS-2B-SFT or Qwen3-VL-2B-Instruct"]
+        MODEL["Cohere Transcribe 2.0 Nano<br/>Apple GPU via MLX / Metal"]
+    end
+
+    CTRL --> PARSE
+    GATE --> AX
+    AX --> INPUT
+    CTRL --> WIN
+    CTRL --> DRIFT
+    CTRL --> CAP
+    CAP -.->|"loopback HTTP · PNG + prompt only"| LLAMA
+    CTRL --> ASR
+    ASR --> MODEL
 ```
-crates/
-  latch-core/      portable: command parser + spoken-command normalization, AX resolver + scoring,
-                   confirmation gate, window-change check, vision prompts/parsers,
-                   loopback HTTP client, metrics + WER, config
-  latch-macos/     native layer: AX snapshot/write, NSWorkspace/CGWindowList identity,
-                   AppKit+CALayer highlight overlay, global hotkeys, CGEvent click/scroll,
-                   on-demand single-window capture, optional Cohere Transcribe PTT
-  latch-app/       native AppKit menu-bar app, command/HUD panel, workflow controller,
-                   automation protocol, speech benchmark entry point
-  latch-bench/     20-task runner, RSS sampler, report renderer, vision ship gate
-  latch-fixtures/  two native fixture apps (DeskFixture, InboxFixture) + loopback control API
-benchmarks/        tasks.json, speech corpus inputs, results/ (generated)
-packaging/         Info.plist files for the app bundles
-scripts/           build-macos, fetch-models, gen-speech-corpus, run-speech-benchmark, run-benchmark
-docs/              ARCHITECTURE.md, PERMISSIONS.md, MODEL_EVALUATION.md, BENCHMARK.md
+
+| Crate | Platform | Superpower |
+|:--|:--|:--|
+| **`latch-core`** | any | Command grammar, spoken punctuation normalization, AX scoring and ambiguity rules, confirmation gate, window-drift checks, vision prompt/response parsing, loopback-only HTTP, config, WER/timing metrics |
+| **`latch-macos`** | macOS | AX snapshot/activation, NSWorkspace + CGWindowList identity, AppKit/CALayer overlay, Carbon hotkeys, CGEvent input, single-window capture, Cohere speech capture + transcription |
+| **`latch-app`** | macOS binary | Native menu-bar app, panel, workflow controller, automation JSONL protocol, speech-benchmark entry point |
+| **`latch-bench`** | any | 20-task runner driving the real app, RSS sampler, Markdown report renderer, vision ship gate |
+| **`latch-fixtures`** | macOS binaries | `DeskFixture` and `InboxFixture` native apps with loopback reset/state endpoints |
+
+The default build has **no browser framework, no async runtime, no network client library, and no LLM code**. `latch-core` depends only on `serde`, `serde_json`, `thiserror`, and `base64`.
+
+## 🔬 Verification
+
+| Check | Result |
+|:--|:--|
+| `cargo test --workspace` on Linux arm64 | ✅ **49 tests pass** — parser, spoken normalization, resolver/ambiguity, gate, window-drift, loopback HTTP, vision parsing, metrics/WER, config, task manifest, benchmark classification |
+| `cargo check --workspace --target aarch64-apple-darwin` | ✅ Passes — AppKit/AX/overlay/fixtures/native app type-check |
+| `cargo check -p latch-app --features vision --target aarch64-apple-darwin` | ✅ Passes |
+| `speech.rs` against `cohere-transcribe-rs 2.0.1` | ✅ Compiles; real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English model-repo clip on the host with the CPU/libtorch backend — **WER 0.0** |
+| Benchmark runner / report / gate | ✅ Runner protocol, report tables and gate decisions exercised end-to-end with mock fixtures on the host |
+| Native macOS runtime, MLX/Metal build, TCC, `llama-server`, real 20-task and speech benchmarks | ⏳ **Not run here** — requires an Apple Silicon Mac |
+
+> [!WARNING]
+> The host-side Cohere run validates the model files and the Rust API against the CPU backend — it is **not** a measurement of the macOS MLX/Metal speed, memory use, or synthesized-speech WER. Those numbers appear only after running the scripts on Apple Silicon; nothing is fabricated to fill the gap.
+
+## 📊 Benchmarks
+
+Latch ships two reproducible benchmarks, both scripted end to end.
+
+| Benchmark | Size | What it measures |
+|:--|--:|:--|
+| **GUI workflow** | 20 tasks | Accessibility-only vs AX + UI-TARS-2B-SFT vs AX + Qwen3-VL-2B-Instruct on the same tasks |
+| **Push-to-talk speech** | 20 phrases | Cohere Transcribe 2.0 Nano on `say`-synthesized commands: mean WER, exact matches, median/p95 latency, peak RSS, model bytes |
+
+### 🧪 The 20-task GUI benchmark
+
+- **Two explicitly selected fixture apps:** `DeskFixture` (12 tasks) and `InboxFixture` (8 tasks).
+- **15 AX-visible tasks:** 6 clicks, 3 types, 3 focuses, 3 scrolls on native AppKit controls.
+- **5 missing-from-AX tasks:** clicks on controls drawn in a custom `NSView` canvas with `accessibilityElement = false` and no AX children — visible on screen, clickable by real `CGEvent` clicks, invisible to AX.
+- Every task is reset, triggered through the real app automation protocol, previewed, confirmed, executed, and verified against fixture state.
+
+```mermaid
+flowchart LR
+    AX["Accessibility only<br/>20 tasks"]
+    V["AX + local vision<br/>same 20 tasks"]
+    G{"Pre-registered gate"}
+    SHIP["Ship vision<br/>best passing candidate"]
+    OFF["Keep vision off<br/>typed-only AX build"]
+
+    AX --> G
+    V --> G
+    G -->|"≥ +10 pp success<br/>≥ +2 tasks<br/>wrong-target +≤ 5 pp<br/>p95 preview ≤ 6 s"| SHIP
+    G -->|"otherwise"| OFF
 ```
 
-More detail: [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [PERMISSIONS.md](docs/PERMISSIONS.md) · [MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md) · [BENCHMARK.md](docs/BENCHMARK.md).
+The report generated by `latch-bench report` includes **success rate, wrong-target rate, median and p95 time to preview, time to decision, peak RSS (app and model server separately), and app and model sizes separately**, plus per-category AX/canvas breakdowns and a per-task outcome matrix.
 
-## Verification performed in this workspace
+```bash
+./scripts/fetch-models.sh all
+./scripts/build-macos.sh --with-vision --with-speech --fixtures
+cargo build --release --target aarch64-apple-darwin -p latch-bench
 
-On Linux arm64 (`aarch64-unknown-linux-gnu`, Rust 1.101):
+./scripts/run-speech-benchmark.sh     # → benchmarks/results/cohere-transcribe-2.0-nano.json
+./scripts/run-benchmark.sh            # → benchmarks/results/run-<UTC>/{report.md,gate.json,*.json}
+```
 
-- `cargo test --workspace` — passes: parser, spoken punctuation normalization, resolver/ambiguity, confirmation gate, window-change checks, loopback HTTP, vision parsing, metrics/WER, config validation, task manifest validation, benchmark classification.
-- `cargo check --workspace --target aarch64-apple-darwin` — passes for `latch-macos`, `latch-app`, `latch-bench`, `latch-fixtures`, including the AppKit/AX/overlay/fixture code.
-- `cargo check -p latch-app --features vision --target aarch64-apple-darwin` — passes.
-- `speech.rs` compiles against `cohere-transcribe-rs 2.0.1`. In a host harness using that crate's CPU/libtorch backend, the real `cohere-transcribe-2.0-nano` weights loaded and transcribed an official English test clip from the model repo with the expected transcript (WER 0.0). That validates the model and Rust API, not the macOS MLX/Metal or microphone paths.
-- Not performed here: linking an Apple Silicon binary, MLX/Metal build, `codesign`, TCC permission prompts, launching the UI, llama.cpp vision inference, the speech benchmark on synthesized speech, the 20-task benchmark. Those require an Apple Silicon Mac (macOS 14+ for speech).
+Full metric definitions, protocol, fixture design, thresholds, and reproduction notes: [docs/BENCHMARK.md](docs/BENCHMARK.md). Raw results are intentionally not committed until the Apple Silicon run exists — see [benchmarks/results/README.md](benchmarks/results/README.md).
 
-## License
+## 🗺️ Project map
 
-Source is dual-licensed under MIT OR Apache-2.0 (see `LICENSE-MIT` and `LICENSE-APACHE`). Models are **not** bundled and keep their own licenses: Cohere Transcribe 2.0 Nano (Apache-2.0), UI-TARS-2B-SFT (Apache-2.0), Qwen3-VL-2B-Instruct (Apache-2.0). `cohere-transcribe-rs` is Apache-2.0; its MLX backend builds MLX (MIT) and mlx-c (MIT) as dependencies.
+```text
+latch/
+├── crates/
+│   ├── latch-core/        portable policy: parser, resolver, gate, drift checks, metrics
+│   ├── latch-macos/       native layer: AX, windows, overlay, hotkeys, input, capture, speech
+│   ├── latch-app/         AppKit menu-bar app + workflow controller + automation/speech bench
+│   ├── latch-bench/       20-task runner, RSS sampler, report renderer, vision gate
+│   └── latch-fixtures/    DeskFixture + InboxFixture native apps
+├── benchmarks/
+│   ├── tasks.json         20 GUI tasks
+│   ├── speech/            20-phrase corpus manifest + TSV
+│   └── results/           generated reports (none checked in yet)
+├── config/                example allowlist / vision / speech config
+├── docs/
+│   ├── assets/            README banner + workflow vector art
+│   ├── ARCHITECTURE.md
+│   ├── BENCHMARK.md
+│   ├── MODEL_EVALUATION.md
+│   └── PERMISSIONS.md
+├── packaging/             Info.plist files for Latch + fixtures
+└── scripts/
+    ├── build-macos.sh
+    ├── fetch-models.sh
+    ├── gen-speech-corpus.sh
+    ├── run-benchmark.sh
+    └── run-speech-benchmark.sh
+```
+
+## 📚 Docs
+
+| Document | What you'll find |
+|:--|:--|
+| [**Architecture**](docs/ARCHITECTURE.md) | State machine, AX resolution rules, confirmation gate, vision fallback, overlay/coordinates, automation protocol, fixture internals |
+| [**Permissions**](docs/PERMISSIONS.md) | Accessibility, Screen Recording, Microphone setup; TCC reset commands; ad-hoc signing caveat; config path |
+| [**Model evaluation**](docs/MODEL_EVALUATION.md) | Model cards, licenses, SHA-256s, disk sizes, Apple Silicon runtime analysis, speech + vision decisions |
+| [**Benchmark**](docs/BENCHMARK.md) | All 20 tasks, metric definitions, RSS sampling, vision ship gate, reproduction steps, threats to validity |
+| [**Results status**](benchmarks/results/README.md) | Why results are not checked in yet and exactly what a run produces |
+
+## 📄 License
+
+Source is dual-licensed under **MIT OR Apache-2.0** — see [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+
+Models are **not** bundled and keep their own licenses:
+
+| Component | License |
+|:--|:--|
+| Cohere Transcribe 2.0 Nano | Apache-2.0 |
+| `cohere-transcribe-rs` (with MLX and mlx-c) | Apache-2.0 / MIT |
+| UI-TARS-2B-SFT | Apache-2.0 |
+| Qwen3-VL-2B-Instruct | Apache-2.0 |
+
+<div align="center">
+  <br/>
+  <sub><strong>One command. One highlight. One confirmation.</strong> Latch never guesses.</sub>
+</div>

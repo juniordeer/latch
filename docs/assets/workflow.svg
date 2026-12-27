@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">The Latch workflow</title>
+  <desc id="desc">Four steps: aim and invoke, locate, preview, confirm. Ambiguous targets or changed windows cancel instead of guessing.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070b16"/>
+      <stop offset="1" stop-color="#0c1730"/>
+    </linearGradient>
+    <linearGradient id="accent1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="300" rx="26" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="1197" height="297" rx="24.5" fill="none" stroke="#93c5fd" stroke-opacity="0.14" stroke-width="3"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Card 1 -->
+    <g filter="url(#cardShadow)">
+      <rect x="34" y="34" width="264" height="188" rx="20" fill="#0d1528" stroke="#1e3a5f" stroke-width="1.6"/>
+    </g>
+    <rect x="54" y="54" width="42" height="26" rx="13" fill="#3b82f6" fill-opacity="0.18" stroke="#60a5fa" stroke-opacity="0.6"/>
+    <text x="75" y="72" text-anchor="middle" font-size="12" font-weight="800" fill="#93c5fd">01</text>
+    <text x="54" y="116" font-size="22" font-weight="800" fill="#f8fafc">Aim &amp; invoke</text>
+    <text x="54" y="146" font-size="13.5" fill="#94a3b8">Hold Option+V to speak, or press</text>
+    <text x="54" y="167" font-size="13.5" fill="#94a3b8">Option+Space to type. The frontmost</text>
+    <text x="54" y="188" font-size="13.5" fill="#94a3b8">allowlisted app is the target.</text>
+
+    <!-- Arrow 1 -->
+    <path d="M306 128H326" stroke="url(#accent1)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M321 121L330 128L321 135" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Card 2 -->
+    <g filter="url(#cardShadow)">
+      <rect x="338" y="34" width="264" height="188" rx="20" fill="#0d1528" stroke="#155e75" stroke-width="1.6"/>
+    </g>
+    <rect x="358" y="54" width="42" height="26" rx="13" fill="#22d3ee" fill-opacity="0.14" stroke="#22d3ee" stroke-opacity="0.55"/>
+    <text x="379" y="72" text-anchor="middle" font-size="12" font-weight="800" fill="#a5f3fc">02</text>
+    <text x="358" y="116" font-size="22" font-weight="800" fill="#f8fafc">Locate</text>
+    <text x="358" y="146" font-size="13.5" fill="#94a3b8">Accessibility tree first.</text>
+    <text x="358" y="167" font-size="13.5" fill="#94a3b8">No match? Optionally one</text>
+    <text x="358" y="188" font-size="13.5" fill="#94a3b8">on-demand window screenshot.</text>
+
+    <!-- Arrow 2 -->
+    <path d="M610 128H630" stroke="url(#accent1)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M625 121L634 128L625 135" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Card 3 -->
+    <g filter="url(#cardShadow)">
+      <rect x="642" y="34" width="264" height="188" rx="20" fill="#0d1528" stroke="#3730a3" stroke-width="1.6"/>
+    </g>
+    <rect x="662" y="54" width="42" height="26" rx="13" fill="#818cf8" fill-opacity="0.16" stroke="#a5b4fc" stroke-opacity="0.6"/>
+    <text x="683" y="72" text-anchor="middle" font-size="12" font-weight="800" fill="#c7d2fe">03</text>
+    <text x="662" y="116" font-size="22" font-weight="800" fill="#f8fafc">Preview</text>
+    <text x="662" y="146" font-size="13.5" fill="#94a3b8">Native blue highlight.</text>
+    <text x="662" y="167" font-size="13.5" fill="#94a3b8">Target stays frontmost.</text>
+    <text x="662" y="188" font-size="13.5" fill="#94a3b8">Nothing has happened yet.</text>
+
+    <!-- Arrow 3 -->
+    <path d="M914 128H934" stroke="url(#accent1)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M929 121L938 128L929 135" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Card 4 -->
+    <g filter="url(#cardShadow)">
+      <rect x="946" y="34" width="220" height="188" rx="20" fill="#0b1a1c" stroke="#115e59" stroke-width="1.6"/>
+    </g>
+    <rect x="966" y="54" width="42" height="26" rx="13" fill="#34d399" fill-opacity="0.14" stroke="#34d399" stroke-opacity="0.55"/>
+    <text x="987" y="72" text-anchor="middle" font-size="12" font-weight="800" fill="#a7f3d0">04</text>
+    <text x="966" y="116" font-size="22" font-weight="800" fill="#f8fafc">Confirm</text>
+    <text x="966" y="146" font-size="13.5" fill="#94a3b8">Option+Return acts after</text>
+    <text x="966" y="167" font-size="13.5" fill="#94a3b8">re-validation. Stop cancels</text>
+    <text x="966" y="188" font-size="13.5" fill="#94a3b8">anywhere. Changed? Cancel.</text>
+
+    <!-- Footer rule -->
+    <line x1="34" y1="244" x2="1166" y2="244" stroke="#1e293b" stroke-width="1.4"/>
+    <text x="40" y="273" font-size="12.5" font-weight="700" letter-spacing="0.9" fill="#7dd3fc">ONE COMMAND · ONE PREVIEW · ONE CONFIRMATION</text>
+    <text x="478" y="273" font-size="13" fill="#94a3b8">— ambiguous target or changed window? Latch cancels rather than guesses.</text>
+    <text x="1160" y="273" text-anchor="end" font-size="11.5" font-weight="700" letter-spacing="1.1" fill="#64748b">MACOS · APPKIT · RUST</text>
+  </g>
+</svg>
