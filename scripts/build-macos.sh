@@ -104,6 +104,13 @@ if [ -f "target/$TARGET/$PROFILE_DIR/mlx.metallib" ]; then
   cp "target/$TARGET/$PROFILE_DIR/mlx.metallib" "$APP_DST/Contents/MacOS/mlx.metallib"
 fi
 printf 'Latch %s (%s, features: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TARGET" "${FEATURES:-typed-only}" > "$APP_DST/Contents/Resources/build-info.txt"
+# mlx.metallib lives beside the executable for MLX's dladdr lookup. It is not
+# Mach-O; codesign stores its signature in extended attributes, so sign it as a
+# nested code object *before* sealing the outer app bundle. Package speech
+# builds as a DMG (not a plain zip) so those attributes survive distribution.
+if [ -f "$APP_DST/Contents/MacOS/mlx.metallib" ]; then
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP_DST/Contents/MacOS/mlx.metallib" >/dev/null
+fi
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP_DST" >/dev/null
 echo "    $APP_DST ($(du -sh "$APP_DST" | awk '{print $1}'))"
 

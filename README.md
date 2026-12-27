@@ -79,7 +79,7 @@ On first launch, grant **Accessibility** access, then pick two apps via **Choose
 > [!TIP]
 > **Prebuilt app bundles are produced by GitHub Actions.** Every push to `main` (and every pull request / manual run) triggers [**Build macOS app**](.github/workflows/build.yml) on an Apple Silicon `macos-15` runner. It tests the workspace, builds and signs `Latch.app`, verifies the `arm64` Mach-O and code signature, and uploads zipped artifacts under the run's **Artifacts** section:
 > - `latch-typed-macos-arm64` — typed-only `Latch.app`, fixtures, SHA-256 checksums
-> - `latch-full-macos-arm64` — vision + Cohere Transcribe 2.0 Nano speech build, with `mlx.metallib`, fixtures, SHA-256 checksums
+> - `latch-full-macos-arm64` — vision + Cohere Transcribe 2.0 Nano speech build, with signed `mlx.metallib`, fixtures, SHA-256 checksums (shipped as a `.dmg` so the metallib's detached signature survives)
 
 ```text
 click Save Draft        → highlight Save Draft → ⌥↩ → clicks it

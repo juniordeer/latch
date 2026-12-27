@@ -156,13 +156,16 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" dist/Latch.app/Contents/Info.plist
           df -h /
 
-      - name: Package artifacts
+      - name: Package artifacts (DMG preserves the signed metallib's xattrs)
         run: |
           set -euo pipefail
           mkdir -p dist/artifacts
-          ditto -c -k --keepParent dist/Latch.app dist/artifacts/Latch-full-macos-arm64.zip
+          # mlx.metallib is not Mach-O: its signature lives in extended attributes,
+          # which a plain zip can drop. A DMG carries both the app and its xattrs.
+          hdiutil create -volname "Latch" -srcfolder dist/Latch.app \
+            -ov -format UDZO dist/artifacts/Latch-full-macos-arm64.dmg
           ditto -c -k --keepParent dist/fixtures dist/artifacts/Latch-fixtures-macos-arm64.zip
-          (cd dist/artifacts && shasum -a 256 *.zip > SHA256SUMS.txt)
+          (cd dist/artifacts && shasum -a 256 *.dmg *.zip > SHA256SUMS.txt)
           ls -lh dist/artifacts
           {
             echo "### Latch full build — vision + Cohere Transcribe speech (macOS arm64)"
@@ -171,6 +174,17 @@ jobs:
             cat dist/artifacts/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the packaged DMG round-trips a valid signature
+        run: |
+          set -euo pipefail
+          MOUNT="$(mktemp -d "${TMPDIR:-/tmp}/latch-dmg.XXXXXX")"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" dist/artifacts/Latch-full-macos-arm64.dmg
+          trap 'hdiutil detach "$MOUNT" >/dev/null 2>&1 || true; rmdir "$MOUNT" 2>/dev/null || true' EXIT
+          test -f "$MOUNT/Latch.app/Contents/MacOS/mlx.metallib"
+          codesign --verify --verbose=2 "$MOUNT/Latch.app"
+          "$MOUNT/Latch.app/Contents/MacOS/latch-app" --help | grep -q -- '--speech-model-dir'
+          echo "DMG signature + metallib verified"
 
       - name: Upload Latch.app (full)
         uses: actions/upload-artifact@v4
