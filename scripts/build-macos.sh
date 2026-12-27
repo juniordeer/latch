@@ -3,16 +3,18 @@
 #
 #   scripts/build-macos.sh                         # typed commands only, smallest app
 #   scripts/build-macos.sh --with-vision           # + local vision fallback client
-#   scripts/build-macos.sh --with-whisper          # + push-to-talk (whisper-rs / cmake)
-#   scripts/build-macos.sh --with-vision --with-whisper --fixtures
+#   scripts/build-macos.sh --with-speech           # + push-to-talk (Cohere Transcribe 2.0 Nano / MLX / Metal)
+#   scripts/build-macos.sh --with-vision --with-speech --fixtures
 #
 # Outputs:
 #   dist/Latch.app
 #   dist/fixtures/DeskFixture.app, dist/fixtures/InboxFixture.app (with --fixtures)
 #
 # Requirements: macOS 13+, Apple Silicon, Xcode Command Line Tools, Rust with the
-# aarch64-apple-darwin target (`rustup target add aarch64-apple-darwin`), cmake
-# when --with-whisper is used. No browser runtime and no model downloads occur here.
+# aarch64-apple-darwin target (`rustup target add aarch64-apple-darwin`).
+# --with-speech additionally needs macOS 14+, full Xcode with the Metal toolchain
+# (`xcodebuild -downloadComponent MetalToolchain`), and cmake. No browser runtime
+# and no model downloads occur in this script.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,12 +29,12 @@ SIGN_IDENTITY="${LATCH_SIGN_IDENTITY:--}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --with-vision) FEATURES="${FEATURES:+$FEATURES,}vision" ;;
-    --with-whisper) FEATURES="${FEATURES:+$FEATURES,}whisper" ;;
+    --with-speech) FEATURES="${FEATURES:+$FEATURES,}speech" ;;
     --fixtures) BUILD_FIXTURES=1 ;;
     --debug) PROFILE="debug" ;;
     --sign) shift; SIGN_IDENTITY="${1:?--sign needs an identity}" ;;
     -h|--help)
-      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -56,9 +58,21 @@ if command -v rustup >/dev/null 2>&1; then
     exit 2
   fi
 fi
-if printf '%s' "$FEATURES" | grep -q whisper && ! command -v cmake >/dev/null 2>&1; then
-  echo "--with-whisper needs cmake (brew install cmake) to build whisper.cpp through whisper-rs." >&2
-  exit 2
+if printf '%s' "$FEATURES" | grep -q speech; then
+  if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
+    echo "--with-speech needs macOS 14 or newer (MLX backend of cohere-transcribe-rs)." >&2
+    exit 2
+  fi
+  if ! command -v cmake >/dev/null 2>&1; then
+    echo "--with-speech needs cmake (brew install cmake) to build the MLX C library." >&2
+    exit 2
+  fi
+  if ! xcrun -sdk macosx --find metal >/dev/null 2>&1; then
+    echo "--with-speech needs Apple's Metal compiler. Install full Xcode, select it with xcode-select, and run: xcodebuild -downloadComponent MetalToolchain" >&2
+    exit 2
+  fi
+  # cohere-transcribe-rs/MLX requires macOS 14+. Also tell CMake and rustc.
+  export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 fi
 
 CARGO_FLAGS=(build --locked --target "$TARGET")
@@ -80,6 +94,15 @@ rm -rf "$APP_DST"
 mkdir -p "$APP_DST/Contents/MacOS" "$APP_DST/Contents/Resources"
 cp "$APP_SRC" "$APP_DST/Contents/MacOS/latch-app"
 cp packaging/Latch-Info.plist "$APP_DST/Contents/Info.plist"
+if printf '%s' "$FEATURES" | grep -q speech; then
+  # The MLX speech runtime requires macOS 14+; typed-only builds stay at 13+.
+  /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 14.0" "$APP_DST/Contents/Info.plist"
+fi
+# cohere-transcribe-rs copies mlx.metallib next to the built binary; keep it beside
+# the app executable so the MLX runtime can find its Metal shader library.
+if [ -f "target/$TARGET/$PROFILE_DIR/mlx.metallib" ]; then
+  cp "target/$TARGET/$PROFILE_DIR/mlx.metallib" "$APP_DST/Contents/MacOS/mlx.metallib"
+fi
 printf 'Latch %s (%s, features: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TARGET" "${FEATURES:-typed-only}" > "$APP_DST/Contents/Resources/build-info.txt"
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP_DST" >/dev/null
 echo "    $APP_DST ($(du -sh "$APP_DST" | awk '{print $1}'))"

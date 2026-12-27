@@ -10,9 +10,10 @@ default = []
 # Vision fallback protocol (loopback-only HTTP). No model runtime is linked;
 # screenshots are captured on demand and sent only to a local llama-server.
 vision = []
-# Push-to-talk capture + Whisper Tiny via whisper-rs. Requires cmake + a C++
-# toolchain and a local ggml model file at runtime.
-whisper = ["dep:cpal", "dep:whisper-rs"]
+# Push-to-talk capture + local Cohere Transcribe 2.0 Nano through
+# cohere-transcribe-rs (MLX backend). Requires macOS 14+, full Xcode with the
+# Metal toolchain, cmake, and a local model directory at runtime.
+speech = ["dep:cpal", "dep:cohere-transcribe-rs"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 latch-core.workspace = true
@@ -21,7 +22,7 @@ serde_json.workspace = true
 libc = "0.2"
 global-hotkey = "0.11"
 cpal = { version = "0.15", optional = true }
-whisper-rs = { version = "0.16", optional = true }
+cohere-transcribe-rs = { version = "2.0.1", default-features = false, features = ["mlx"], optional = true }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", features = [
     "NSAccessibility",

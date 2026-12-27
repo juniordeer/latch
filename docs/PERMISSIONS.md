@@ -7,14 +7,14 @@ Latch is a menu-bar-only (`LSUIElement`) app and is **not sandboxed**: a sandbox
 ```bash
 ./scripts/build-macos.sh             # typed commands, smallest app
 # or, for push-to-talk and the optional vision fallback:
-./scripts/build-macos.sh --with-vision --with-whisper --fixtures
+./scripts/build-macos.sh --with-vision --with-speech --fixtures
 open dist/Latch.app
 ```
 
 The build script ad-hoc signs the bundle (`codesign --force --sign -` unless `LATCH_SIGN_IDENTITY` is set). Ad-hoc signatures have no stable team identity: after a rebuild, macOS may treat the app as new and require re-granting permissions. For repeated development, either re-grant after rebuilds or sign with a stable Apple Development identity:
 
 ```bash
-LATCH_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-macos.sh --with-vision --with-whisper --fixtures
+LATCH_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/build-macos.sh --with-vision --with-speech --fixtures
 ```
 
 If launch problems occur, run the binary from Terminal to see stderr:
@@ -60,7 +60,9 @@ After changing Screen Recording permission, macOS usually asks you to quit and r
 
 ## 4. Microphone (push-to-talk only)
 
-Grant **System Settings → Privacy & Security → Microphone → Latch** only if you use push-to-talk (`--with-whisper` build + a Whisper model file configured). macOS shows the microphone prompt the first time you hold `⌥V`. The `NSMicrophoneUsageDescription` string explains that audio is recorded only while the hotkey is held, transcribed locally, never saved and never uploaded.
+Grant **System Settings → Privacy & Security → Microphone → Latch** only if you use push-to-talk (`--with-speech` build, macOS 14+, and a local Cohere Transcribe 2.0 Nano model directory configured). macOS shows the microphone prompt the first time you hold `⌥V`. The `NSMicrophoneUsageDescription` string explains that audio is recorded only while the hotkey is held, transcribed locally, never saved and never uploaded.
+
+Push-to-talk runs Cohere Transcribe 2.0 Nano through `cohere-transcribe-rs` with the MLX backend. No Screen Recording, Speech Recognition, Input Monitoring or network permission is involved; the model directory is read from disk only.
 
 No Speech Recognition permission is needed: Latch does not use the system Speech framework or dictation services.
 
@@ -93,9 +95,9 @@ Example (the benchmark fixtures):
     "timeout_ms": 30000
   },
   "speech": {
-    "whisper_model": null,
+    "model_dir": null,
     "language": "en",
-    "threads": 4
+    "transcript_mode": "clean"
   }
 }
 ```
@@ -123,5 +125,6 @@ The fixtures' control endpoint listens only on `127.0.0.1` ports 47651 and 47652
 | Hotkey does nothing | Another app may own it. `⌥Space`, `⌥V`, `⌥↩`, `⌃⌥⌘.` should register without conflict; Latch shows an alert and still offers the menu-bar item if registration fails. |
 | Target app does not come to the front | macOS 14+ controls app activation. Close any modal dialog in the target app, click the app once, and retry. Latch cancels with `target_not_frontmost` rather than acting on the wrong window. |
 | Vision returns `screen_recording_permission_missing` | Enable Screen Recording for Latch, quit and reopen. |
-| Push-to-talk says the model is missing | Run `scripts/fetch-models.sh whisper` and set `speech.whisper_model` to the absolute path of `ggml-tiny.en.bin`; or pass `--whisper-model` when launching. |
+| Push-to-talk says the model is missing | Run `scripts/fetch-models.sh speech` and set `speech.model_dir` to the absolute path of `models/speech/cohere-transcribe-2.0-nano`; or pass `--speech-model-dir` when launching. |
+| `--with-speech` build fails looking for `metal` / Metal toolchain | Install full Xcode, select it with `xcode-select`, run `xcodebuild -downloadComponent MetalToolchain`, then rebuild. The MLX backend needs macOS 14+. |
 | Reset TCC decisions for Latch | `tccutil reset Accessibility com.latch.app`, `tccutil reset ScreenCapture com.latch.app`, `tccutil reset Microphone com.latch.app` (then relaunch and re-grant). |

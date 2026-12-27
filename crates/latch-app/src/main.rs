@@ -25,21 +25,22 @@ pub struct Args {
     /// Vision model: ui-tars-2b-sft or qwen3-vl-2b-instruct
     #[arg(long)]
     pub vision_model: Option<String>,
-    /// Path to a local Whisper ggml model (e.g. ggml-tiny.en.bin)
+    /// Directory containing the local Cohere Transcribe 2.0 Nano model
+    /// (config.json, processor_config.json, tokenizer.json, model.safetensors)
     #[arg(long)]
-    pub whisper_model: Option<PathBuf>,
+    pub speech_model_dir: Option<PathBuf>,
     /// Run the push-to-talk speech benchmark over a WAV manifest and exit
     #[arg(long)]
     pub speech_bench: Option<PathBuf>,
     /// Where to write the speech benchmark JSON (default: stdout)
     #[arg(long)]
     pub out: Option<PathBuf>,
-    /// Language for speech benchmarking (default: en)
+    /// Language code for speech, or "auto" for detection (default: config, en)
     #[arg(long)]
     pub language: Option<String>,
-    /// Whisper CPU threads for the speech benchmark (default: 4)
-    #[arg(long)]
-    pub threads: Option<u32>,
+    /// Transcript mode for speech: "clean" (default) drops fillers, "verbatim" keeps them
+    #[arg(long, value_parser = ["clean", "verbatim"])]
+    pub transcript_mode: Option<String>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -82,25 +83,34 @@ fn main() {
         Config::default()
     };
 
-    if let Some(model) = &args.whisper_model {
-        config.speech.whisper_model = Some(model.display().to_string());
+    if let Some(dir) = &args.speech_model_dir {
+        config.speech.model_dir = Some(dir.display().to_string());
+    }
+    if let Some(mode) = &args.transcript_mode {
+        config.speech.transcript_mode = Some(mode.clone());
+    }
+    if let Some(language) = &args.language {
+        config.speech.language = language.clone();
     }
 
     if let Some(manifest) = &args.speech_bench {
-        let Some(model) = config.speech.whisper_model.clone() else {
-            eprintln!("latch: --speech-bench needs --whisper-model <path> or speech.whisper_model in config");
+        let Some(model_dir) = config.speech.model_dir.clone() else {
+            eprintln!(
+                "latch: --speech-bench needs --speech-model-dir <dir> or speech.model_dir in config"
+            );
             std::process::exit(2);
         };
-        let language = args
-            .language
-            .clone()
-            .unwrap_or_else(|| config.speech.language.clone());
-        let threads = args.threads.unwrap_or(config.speech.threads);
+        if let Err(err) = config.validate() {
+            eprintln!("latch: invalid config: {err}");
+            std::process::exit(2);
+        }
+        let language = config.speech.language.clone();
+        let transcript_mode = config.speech.transcript_mode.clone();
         match speech::run_speech_benchmark(
             manifest,
-            std::path::Path::new(&model),
+            std::path::Path::new(&model_dir),
             &language,
-            threads,
+            transcript_mode.as_deref(),
         ) {
             Ok(report) => {
                 let json = serde_json::to_string_pretty(&report).expect("speech report serializes");

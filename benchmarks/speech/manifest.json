@@ -1,5 +1,5 @@
 {
-  "engine": "whisper-rs / Whisper Tiny (ggml-tiny.en.bin)",
+  "engine": "cohere-transcribe-rs 2.0.1 / Cohere Transcribe 2.0 Nano (CohereLabs/cohere-transcribe-2.0-nano)",
   "audio_format": "16 kHz mono 16-bit PCM WAV, synthesized with macOS say (voice Samantha)",
   "items": [
     {

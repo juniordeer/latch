@@ -17,7 +17,7 @@ Latch is deliberately split into a portable, testable policy core and a thin nat
 │ capture.rs   screencapture -l (vision only, on demand) │  │ preview.rs   window drift checks  │
 │ input.rs     CGEvent click / line scroll               │  │ vision.rs    prompts, parsers     │
 │ hotkeys.rs   global-hotkey (Carbon hotkeys)            │  │ local_http.rs loopback-only HTTP  │
-│ speech.rs    cpal + whisper-rs (feature = "whisper")   │  │ config.rs    allowlist <= 2 apps  │
+│ speech.rs    cpal + Cohere Transcribe 2.0 Nano (MLX)  │  │ config.rs    allowlist <= 2 apps  │
 └────────────────────────────────────────────────────────┘  └───────────────────────────────────┘
 ```
 
@@ -25,8 +25,8 @@ Latch is deliberately split into a portable, testable policy core and a thin nat
 
 | Crate | Platform | Role |
 |---|---|---|
-| `latch-core` | any | Command grammar, AX resolution and scoring, preview/confirmation gate, window-drift check, vision prompts/response parsing, loopback-only HTTP, configuration, metrics/WER, geometry |
-| `latch-macos` | macOS (empty lib elsewhere) | Native AX, window identity, overlay, hotkeys, event posting, on-demand capture, optional Whisper PTT and speech benchmark |
+| `latch-core` | any | Command grammar, spoken-transcript punctuation normalization, AX resolution and scoring, preview/confirmation gate, window-drift check, vision prompts/response parsing, loopback-only HTTP, configuration, metrics/WER, geometry |
+| `latch-macos` | macOS (empty lib elsewhere) | Native AX, window identity, overlay, hotkeys, event posting, on-demand capture, optional Cohere Transcribe PTT and speech benchmark |
 | `latch-app` | macOS binary (`latch-app`) | The real menu-bar app: native panel, status item, workflow controller, automation and speech-benchmark entry points |
 | `latch-bench` | any | 20-task runner (drives the real app), RSS sampling, report renderer, vision ship gate |
 | `latch-fixtures` | macOS bins | `DeskFixture` and `InboxFixture` native apps plus their loopback control endpoints |
@@ -42,7 +42,7 @@ The workspace has no browser framework, no async runtime, no HTTP client library
 
 ## Workflow state machine
 
-The controller in `latch-app/src/app.rs` runs on the main thread. Background threads (hotkeys, automation stdin, Whisper, vision worker) never call AppKit; they send `AppEvent` values through an `mpsc` channel drained by a 30 ms `NSTimer` tick.
+The controller in `latch-app/src/app.rs` runs on the main thread. Background threads (hotkeys, automation stdin, Cohere Transcribe, vision worker) never call AppKit; they send `AppEvent` values through an `mpsc` channel drained by a 30 ms `NSTimer` tick.
 
 Phases: `Idle → Editing → PendingResolve → (ResolvingVision) → Previewing → Executing → Idle`, with `Listening` and `Transcribing` on the push-to-talk branch. Every cancellation increments a generation counter so late worker results are ignored.
 
@@ -130,15 +130,17 @@ Capture happens only on demand for the selected window; there is no periodic scr
 
 ### 7. Push-to-talk
 
-With `--features whisper`:
+With `--features speech` (renamed from the earlier Whisper feature):
 
+- Engine: `cohere-transcribe-rs 2.0.1` (`default-features = false`, `features = ["mlx"]`) wrapping the `CohereLabs/cohere-transcribe-2.0-nano` checkpoint (450M, Apache-2.0, `cohere_asr_v2`). MLX runs on the Apple GPU (Metal) and requires macOS 14+, full Xcode with the Metal toolchain, and `cmake` at build time. The MLX runtime is linked in-process; there is no Python or PyTorch service at runtime.
 - Hotkey down: start a `cpal` default-input stream, down-mixing channels to mono, and store the `Recorder` in controller state. The target app is captured as the target; the HUD shows “Listening…”.
-- Hotkey up: stop the stream, require ≥ 200 ms, resample linearly from the device rate to 16 kHz, and hand the samples to a background thread that runs the cached `WhisperContext` (`SamplingStrategy::Greedy { best_of: 1 }`, language from config, `no_context`, single segment, no prints). Without a cached context, it loads the model on that worker.
-- The model is preloaded at launch when `speech.whisper_model` is configured.
-- The transcript is passed to the same `submit_text` path as a typed command. A Stop during recording or transcription drops the recorder and increments the state so the late transcript is ignored.
-- The model context is created once per app launch and reused. Audio never touches disk. The push-to-talk permission prompt is driven by `NSMicrophoneUsageDescription` in `Info.plist`.
+- Hotkey up: stop the stream, require ≥ 200 ms, resample linearly from the device rate to 16 kHz, and hand the samples to the `latch-cohere-transcribe` background thread. The thread acquires the model slot, loads the checkpoint if preloading has not finished, and calls `Model::transcribe` with `TranscribeOptions { language, punctuation: true, transcript_mode, max_tokens: 448, word_timestamps: false }`. The crate handles chunking audio longer than ~35 s at quiet points and rejoining chunks. The slot mutex is held only while the model is in use, so one checkpoint is never driven concurrently.
+- Model preload: if `speech.model_dir` is configured, a background thread loads `config.json`, `processor_config.json`, `tokenizer.json` and `model.safetensors` at launch; failure is logged and the first press retries the load.
+- Language and mode: `speech.language` defaults to `en` (any Cohere-supported code or `auto` for detection); `speech.transcript_mode` defaults to `clean` (drops fillers/repetitions), with `verbatim` available. Cohere always punctuates and capitalizes, so before parsing Latch calls `normalize_spoken_command`: trailing sentence punctuation (including punctuation inside a closing quote) is removed, leaving words untouched. `Click Save Draft.` becomes `Click Save Draft`, which enters the same strict parser as typed text. Spoken `type "Quarterly plan."` becomes `type "Quarterly plan"` (the final period is treated as sentence punctuation, not typed text).
+- Stop during recording or transcription drops the recorder and increments the phase; the late transcript is ignored. Audio never touches disk. The model directory is read-only; no files are written next to it.
+- Resource note: upstream reports the 0.5B checkpoint at ~3.9 GB peak GPU/unified memory with MLX and a 0.2 s model load on an M4 Pro, with warm transcription around 0.05 s for a 4.2 s clip. These are upstream figures, not claims measured by this repository; the speech benchmark records this machine's latency, peak RSS and model bytes.
 
-The **speech benchmark** (`--speech-bench <manifest> --whisper-model <path>`) reuses the same `Transcriber` and WAV decoding code outside the UI, reporting per-item WER/latency, summary timing, model bytes, and `getrusage` peak RSS as JSON.
+The **speech benchmark** (`--speech-bench <manifest> --speech-model-dir <dir>`) reuses the same `Transcriber` and WAV decoding code outside the UI, reporting per-item WER/latency, summary timing, language/transcript mode, recursive model-directory bytes and `getrusage` peak RSS as JSON.
 
 ## Window identity and coordinates
 

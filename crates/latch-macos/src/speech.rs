@@ -1,10 +1,13 @@
-//! Push-to-talk speech capture and local Whisper Tiny transcription.
+//! Push-to-talk speech capture and local transcription with Cohere Transcribe
+//! 2.0 Nano (`CohereLabs/cohere-transcribe-2.0-nano`).
 //!
-//! Enabled with the `whisper` Cargo feature. Without it these functions return
-//! a clear error and typed commands continue to work with no model at all.
-//! Audio stays in memory; nothing is written to disk or sent anywhere.
+//! Enabled with the `speech` Cargo feature. Without it these functions return a
+//! clear error and typed commands continue to work with no model at all.
+//!
+//! On Apple Silicon the transcription engine is `cohere-transcribe-rs` with
+//! its MLX backend (Apple GPU / Metal). Audio stays in memory; nothing is
+//! written to disk or sent anywhere. The model directory is read-only.
 
-#[cfg(feature = "whisper")]
 use latch_core::metrics::word_error_rate;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -12,18 +15,32 @@ use std::sync::{Arc, Mutex};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 
+/// Files required by `cohere-transcribe-rs` for a Cohere Transcribe 2.0
+/// checkpoint. Checked before loading so errors are actionable.
+pub const MODEL_FILES: [&str; 4] = [
+    "config.json",
+    "processor_config.json",
+    "tokenizer.json",
+    "model.safetensors",
+];
+
+/// Default language/mode for the bundled benchmark. `auto` lets the model
+/// detect one of its 14 languages.
+pub const DEFAULT_LANGUAGE: &str = "en";
+pub const DEFAULT_TRANSCRIPT_MODE: &str = "clean";
+
 #[derive(Debug, Clone)]
 pub enum SpeechEvent {
     Transcribed { text: String },
     Failed { message: String },
 }
 
-#[cfg(feature = "whisper")]
+#[cfg(feature = "speech")]
 mod imp {
     use super::*;
+    use cohere_transcribe_rs::model::{Model, TranscribeOptions};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use std::time::Duration;
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
     pub struct Recorder {
         samples: Arc<Mutex<Vec<f32>>>,
@@ -125,187 +142,221 @@ mod imp {
         }
     }
 
+    /// Loaded Cohere Transcribe 2.0 Nano model plus per-dictation options.
+    ///
+    /// `Transcriber` is loaded once and reused. Callers serialize access (the
+    /// app stores it behind a `Mutex`), because one MLX model should not be
+    /// driven concurrently.
     pub struct Transcriber {
-        ctx: WhisperContext,
+        model: Model,
         language: String,
-        threads: i32,
+        transcript_mode: Option<String>,
     }
 
     impl Transcriber {
-        pub fn new(model_path: &Path, language: &str, threads: u32) -> Result<Self, String> {
-            if !model_path.is_file() {
+        pub fn new(
+            model_dir: &Path,
+            language: &str,
+            transcript_mode: Option<&str>,
+        ) -> Result<Self, String> {
+            if !model_dir.is_dir() {
                 return Err(format!(
-                    "Whisper model not found at {} (see docs/MODEL_EVALUATION.md)",
-                    model_path.display()
+                    "Cohere Transcribe model directory not found at {} (run scripts/fetch-models.sh speech)",
+                    model_dir.display()
                 ));
             }
-            let ctx =
-                WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
-                    .map_err(|e| format!("could not load Whisper model: {e}"))?;
+            for required in MODEL_FILES {
+                if !model_dir.join(required).is_file() {
+                    return Err(format!(
+                        "Cohere Transcribe model is missing '{required}' in {} (run scripts/fetch-models.sh speech)",
+                        model_dir.display()
+                    ));
+                }
+            }
+            let model = Model::load(model_dir).map_err(|e| {
+                format!(
+                    "could not load Cohere Transcribe 2.0 Nano from {}: {e:#}",
+                    model_dir.display()
+                )
+            })?;
+            model
+                .validate_language(language)
+                .map_err(|e| format!("unsupported Cohere Transcribe language: {e:#}"))?;
+            if let Some(mode) = transcript_mode {
+                model
+                    .validate_transcript_mode(mode)
+                    .map_err(|e| format!("unsupported transcript mode: {e:#}"))?;
+            }
             Ok(Self {
-                ctx,
+                model,
                 language: language.to_string(),
-                threads: threads.clamp(1, 16) as i32,
+                transcript_mode: transcript_mode.map(str::to_string),
             })
         }
 
+        pub fn supported_languages(&self) -> &[String] {
+            &self.model.supported_languages
+        }
+
+        /// Transcribe mono 16 kHz samples. Audio longer than the model's chunk
+        /// limit is split at quiet points and rejoined by the crate.
         pub fn transcribe(&self, samples_16k: &[f32]) -> Result<String, String> {
             if samples_16k.is_empty() {
                 return Err("no audio to transcribe".into());
             }
-            let mut state = self
-                .ctx
-                .create_state()
-                .map_err(|e| format!("Whisper state: {e}"))?;
-            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-            params.set_language(Some(self.language.as_str()));
-            params.set_n_threads(self.threads);
-            params.set_translate(false);
-            params.set_no_context(true);
-            params.set_single_segment(true);
-            params.set_print_special(false);
-            params.set_print_progress(false);
-            params.set_print_realtime(false);
-            params.set_print_timestamps(false);
-            params.set_suppress_blank(true);
-            state
-                .full(params, samples_16k)
-                .map_err(|e| format!("Whisper inference: {e}"))?;
-            let mut text = String::new();
-            for i in 0..state.full_n_segments() {
-                if let Some(seg) = state.get_segment(i) {
-                    if let Ok(part) = seg.to_str() {
-                        text.push_str(part);
-                    }
-                }
-            }
+            let opts = TranscribeOptions {
+                language: &self.language,
+                punctuation: true,
+                transcript_mode: self.transcript_mode.as_deref(),
+                max_tokens: 448,
+                word_timestamps: false,
+            };
+            let text = self
+                .model
+                .transcribe(samples_16k, &opts)
+                .map_err(|e| format!("Cohere Transcribe inference: {e:#}"))?;
             Ok(text.trim().to_string())
         }
     }
-
-    pub fn spawn_transcription(
-        model_path: PathBuf,
-        language: String,
-        threads: u32,
-        samples: Vec<f32>,
-        tx: Sender<SpeechEvent>,
-    ) {
-        std::thread::Builder::new()
-            .name("latch-whisper".into())
-            .spawn(move || {
-                let outcome = Transcriber::new(&model_path, &language, threads)
-                    .and_then(|t| t.transcribe(&samples));
-                let event = match outcome {
-                    Ok(text) if text.trim().is_empty() => SpeechEvent::Failed {
-                        message: "Whisper returned no text".into(),
-                    },
-                    Ok(text) => SpeechEvent::Transcribed { text },
-                    Err(message) => SpeechEvent::Failed { message },
-                };
-                let _ = tx.send(event);
-            })
-            .ok();
-    }
 }
 
-#[cfg(not(feature = "whisper"))]
+#[cfg(not(feature = "speech"))]
 mod imp {
     use super::*;
 
     pub struct Transcriber;
 
     impl Transcriber {
-        pub fn new(_model_path: &Path, _language: &str, _threads: u32) -> Result<Self, String> {
-            Err("this build has no speech support (rebuild with --features whisper)".into())
+        pub fn new(
+            _model_dir: &Path,
+            _language: &str,
+            _transcript_mode: Option<&str>,
+        ) -> Result<Self, String> {
+            Err("this build has no speech support (rebuild with --with-speech)".into())
         }
+
+        pub fn supported_languages(&self) -> &[String] {
+            &[]
+        }
+
         pub fn transcribe(&self, _samples_16k: &[f32]) -> Result<String, String> {
-            Err("this build has no speech support (rebuild with --features whisper)".into())
+            Err("this build has no speech support (rebuild with --with-speech)".into())
         }
     }
 
     pub struct Recorder;
+
     impl Recorder {
         pub fn start() -> Result<Self, String> {
-            Err("this build has no speech support (rebuild with --features whisper)".into())
+            Err("this build has no speech support (rebuild with --with-speech)".into())
         }
+
         pub fn finish(self) -> Result<Vec<f32>, String> {
             Err("this build has no speech support".into())
         }
     }
-
-    pub fn spawn_transcription(
-        _model_path: PathBuf,
-        _language: String,
-        _threads: u32,
-        _samples: Vec<f32>,
-        tx: Sender<SpeechEvent>,
-    ) {
-        let _ = tx.send(SpeechEvent::Failed {
-            message: "this build has no speech support (rebuild with --features whisper)".into(),
-        });
-    }
 }
 
-pub use imp::{spawn_transcription, Recorder, Transcriber};
+pub use imp::{Recorder, Transcriber};
 
-/// Transcribe on a background thread using an already-loaded Whisper context.
-pub fn spawn_transcription_shared(
-    transcriber: Arc<Transcriber>,
+pub type TranscriberSlot = Arc<Mutex<Option<Transcriber>>>;
+
+pub fn speech_available() -> bool {
+    cfg!(feature = "speech")
+}
+
+/// Transcribe on a background thread using a possibly preloaded model. If the
+/// slot is still empty, the model is loaded there first. The slot mutex is held
+/// for the transcription so one model is never driven concurrently.
+pub fn spawn_transcription_job(
+    slot: TranscriberSlot,
+    model_dir: PathBuf,
+    language: String,
+    transcript_mode: Option<String>,
     samples: Vec<f32>,
     tx: Sender<SpeechEvent>,
 ) {
     let _ = std::thread::Builder::new()
-        .name("latch-whisper".into())
+        .name("latch-cohere-transcribe".into())
         .spawn(move || {
-            let event = match transcriber.transcribe(&samples) {
-                Ok(text) if !text.trim().is_empty() => SpeechEvent::Transcribed { text },
-                Ok(_) => SpeechEvent::Failed {
-                    message: "Whisper returned no text".into(),
+            let outcome = (|| -> Result<String, String> {
+                let mut guard = slot
+                    .lock()
+                    .map_err(|_| "speech model lock was poisoned".to_string())?;
+                if guard.is_none() {
+                    *guard = Some(Transcriber::new(
+                        &model_dir,
+                        &language,
+                        transcript_mode.as_deref(),
+                    )?);
+                }
+                let text = guard
+                    .as_ref()
+                    .expect("transcriber was just loaded")
+                    .transcribe(&samples)?;
+                drop(guard);
+                Ok(text)
+            })();
+            let event = match outcome {
+                Ok(text) if text.trim().is_empty() => SpeechEvent::Failed {
+                    message: "Cohere Transcribe returned no text".into(),
                 },
+                Ok(text) => SpeechEvent::Transcribed { text },
                 Err(message) => SpeechEvent::Failed { message },
             };
             let _ = tx.send(event);
         });
 }
 
-/// Load a Whisper context on a background thread (called at launch so the
-/// first push-to-talk does not pay model-load latency).
+/// Load the Cohere Transcribe model on a background thread at launch so the
+/// first push-to-talk does not pay the weight-loading cost.
 pub fn spawn_transcriber_load(
-    model_path: PathBuf,
+    model_dir: PathBuf,
     language: String,
-    threads: u32,
-    slot: Arc<Mutex<Option<Arc<Transcriber>>>>,
+    transcript_mode: Option<String>,
+    slot: TranscriberSlot,
 ) {
     let _ = std::thread::Builder::new()
-        .name("latch-whisper-load".into())
+        .name("latch-cohere-load".into())
         .spawn(
-            move || match Transcriber::new(&model_path, &language, threads) {
-                Ok(t) => {
+            move || match Transcriber::new(&model_dir, &language, transcript_mode.as_deref()) {
+                Ok(loaded) => {
                     if let Ok(mut guard) = slot.lock() {
-                        *guard = Some(Arc::new(t));
+                        if guard.is_none() {
+                            *guard = Some(loaded);
+                        }
                     }
                 }
-                Err(err) => eprintln!("latch: could not preload Whisper model: {err}"),
+                Err(err) => eprintln!("latch: could not preload Cohere Transcribe model: {err}"),
             },
         );
 }
 
-pub fn speech_available() -> bool {
-    cfg!(feature = "whisper")
+/// Simple linear-interpolation resampler, adequate for speech at 16 kHz.
+pub fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+    if from_rate == to_rate || input.is_empty() {
+        return input.to_vec();
+    }
+    let ratio = from_rate as f64 / to_rate as f64;
+    let out_len = ((input.len() as f64) / ratio).floor() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = i as f64 * ratio;
+        let idx = pos.floor() as usize;
+        let frac = (pos - idx as f64) as f32;
+        let a = input.get(idx).copied().unwrap_or(0.0);
+        let b = input.get(idx + 1).copied().unwrap_or(a);
+        out.push(a + (b - a) * frac);
+    }
+    out
 }
 
-pub fn spawn_transcription_job(
-    model_path: PathBuf,
-    language: String,
-    threads: u32,
-    samples: Vec<f32>,
-    tx: Sender<SpeechEvent>,
-) {
-    spawn_transcription(model_path, language, threads, samples, tx);
+fn to_16k(input: &[f32], from_rate: u32) -> Vec<f32> {
+    resample_linear(input, from_rate, TARGET_SAMPLE_RATE)
 }
 
 // ---------------------------------------------------------------------------
-// WAV decoding + speech benchmark (feature = "whisper")
+// WAV decoding + speech benchmark
 // ---------------------------------------------------------------------------
 
 /// Minimal RIFF/WAVE reader supporting 16-bit PCM mono/stereo and 32-bit float
@@ -380,29 +431,6 @@ pub fn read_wav_16k_mono(path: &Path) -> Result<Vec<f32>, String> {
     Ok(to_16k(&mono, sample_rate))
 }
 
-/// Simple linear-interpolation resampler, adequate for speech at 16 kHz.
-pub fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
-    if from_rate == to_rate || input.is_empty() {
-        return input.to_vec();
-    }
-    let ratio = from_rate as f64 / to_rate as f64;
-    let out_len = ((input.len() as f64) / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let pos = i as f64 * ratio;
-        let idx = pos.floor() as usize;
-        let frac = (pos - idx as f64) as f32;
-        let a = input.get(idx).copied().unwrap_or(0.0);
-        let b = input.get(idx + 1).copied().unwrap_or(a);
-        out.push(a + (b - a) * frac);
-    }
-    out
-}
-
-fn to_16k(input: &[f32], from_rate: u32) -> Vec<f32> {
-    resample_linear(input, from_rate, TARGET_SAMPLE_RATE)
-}
-
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct SpeechBenchItem {
     pub id: String,
@@ -427,7 +455,10 @@ pub struct SpeechBenchItemResult {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SpeechBenchReport {
     pub engine: &'static str,
-    pub model_path: String,
+    pub backend: &'static str,
+    pub language: String,
+    pub transcript_mode: Option<String>,
+    pub model_dir: String,
     pub model_bytes: u64,
     pub items: usize,
     pub mean_wer: f64,
@@ -437,21 +468,42 @@ pub struct SpeechBenchReport {
     pub results: Vec<SpeechBenchItemResult>,
 }
 
-/// Run the reproducible Whisper Tiny command benchmark. The model is loaded
-/// once; each WAV is transcribed with the same `Transcriber` used for PTT.
-#[cfg(feature = "whisper")]
+fn directory_bytes(path: &Path) -> u64 {
+    fn walk(path: &Path, total: &mut u64) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    walk(&entry.path(), total);
+                }
+            }
+        } else if meta.is_file() {
+            *total += meta.len();
+        }
+    }
+    let mut total = 0;
+    walk(path, &mut total);
+    total
+}
+
+/// Run the reproducible Cohere Transcribe 2.0 Nano command benchmark. The
+/// model is loaded once; each WAV is transcribed with the same `Transcriber`
+/// and options used for push-to-talk.
+#[cfg(feature = "speech")]
 pub fn run_speech_benchmark(
     manifest_path: &Path,
-    model_path: &Path,
+    model_dir: &Path,
     language: &str,
-    threads: u32,
+    transcript_mode: Option<&str>,
 ) -> Result<SpeechBenchReport, String> {
     let manifest_text = std::fs::read_to_string(manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
     let manifest: SpeechBenchManifest = serde_json::from_str(&manifest_text)
         .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
     let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    let transcriber = imp::Transcriber::new(model_path, language, threads)?;
+    let transcriber = Transcriber::new(model_dir, language, transcript_mode)?;
     let mut results = Vec::new();
     let mut latencies = Vec::new();
     for item in &manifest.items {
@@ -483,9 +535,12 @@ pub fn run_speech_benchmark(
     let latency_ms = latch_core::metrics::summarize_ms(&latencies)
         .ok_or_else(|| "speech manifest has no items".to_string())?;
     Ok(SpeechBenchReport {
-        engine: "whisper-rs / whisper.cpp (Whisper Tiny)",
-        model_path: model_path.display().to_string(),
-        model_bytes: std::fs::metadata(model_path).map(|m| m.len()).unwrap_or(0),
+        engine: "cohere-transcribe-rs 2.0.1 / Cohere Transcribe 2.0 Nano",
+        backend: "MLX (Apple GPU / Metal)",
+        language: language.to_string(),
+        transcript_mode: transcript_mode.map(str::to_string),
+        model_dir: model_dir.display().to_string(),
+        model_bytes: directory_bytes(model_dir),
         items: results.len(),
         mean_wer,
         exact_matches,
@@ -495,14 +550,14 @@ pub fn run_speech_benchmark(
     })
 }
 
-#[cfg(not(feature = "whisper"))]
+#[cfg(not(feature = "speech"))]
 pub fn run_speech_benchmark(
     _manifest_path: &Path,
-    _model_path: &Path,
+    _model_dir: &Path,
     _language: &str,
-    _threads: u32,
+    _transcript_mode: Option<&str>,
 ) -> Result<SpeechBenchReport, String> {
-    Err("this build has no speech support (rebuild with --features whisper)".into())
+    Err("this build has no speech support (rebuild with --with-speech)".into())
 }
 
 /// Process peak resident set size. On macOS `ru_maxrss` is in bytes.
@@ -525,11 +580,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wav_reader_handles_16bit_mono() {
+    fn resamples_to_16k() {
+        let input: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.01).sin()).collect();
+        let out = resample_linear(&input, 48_000, 16_000);
+        assert_eq!(out.len(), 16_000);
+        let same = resample_linear(&input, 16_000, 16_000);
+        assert_eq!(same.len(), 48_000);
+    }
+
+    #[test]
+    fn wav_reader_handles_16bit_mono_and_resamples() {
         let dir = std::env::temp_dir().join(format!("latch-wav-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tone.wav");
         let mut wav = Vec::new();
+        // 8 kHz mono, 0.2 s
         let samples: Vec<i16> = (0..1600)
             .map(|i| ((i as f32 * 0.1).sin() * 8000.0) as i16)
             .collect();
@@ -540,8 +605,8 @@ mod tests {
         wav.extend_from_slice(&16u32.to_le_bytes());
         wav.extend_from_slice(&1u16.to_le_bytes());
         wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8_000u32.to_le_bytes());
         wav.extend_from_slice(&16_000u32.to_le_bytes());
-        wav.extend_from_slice(&32_000u32.to_le_bytes());
         wav.extend_from_slice(&2u16.to_le_bytes());
         wav.extend_from_slice(&16u16.to_le_bytes());
         wav.extend_from_slice(b"data");
@@ -551,7 +616,7 @@ mod tests {
         }
         std::fs::write(&path, wav).unwrap();
         let decoded = read_wav_16k_mono(&path).unwrap();
-        assert_eq!(decoded.len(), samples.len());
+        assert_eq!(decoded.len(), 3200);
         assert!((decoded[0] - samples[0] as f32 / 32768.0).abs() < 1e-6);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -6,7 +6,7 @@ Checked on **2026-12-27** against Hugging Face model-card metadata/API and crate
 
 | Role | Choice | License | Runtime in Latch | Why |
 |---|---|---|---|---|
-| Push-to-talk ASR | **Whisper Tiny** (`ggml-tiny.en.bin`) via `whisper-rs 0.16.0` | Whisper models/code MIT (ggerganov/whisper.cpp; whisper-rs MIT) | In-process Rust FFI to whisper.cpp, built by `whisper-rs`; behind `whisper` feature | Small (77.7 MB), official Rust bindings, no separate service, already used by the app for PTT |
+| Push-to-talk ASR | **Cohere Transcribe 2.0 Nano** (`CohereLabs/cohere-transcribe-2.0-nano`) via `cohere-transcribe-rs 2.0.1` (MLX backend) | Apache-2.0 (model and Rust crate); MLX/mlx-c MIT | In-process Rust crate on Apple GPU/Metal; behind `speech` feature; macOS 14+ | 450M-parameter ASR, 14 languages, clean/verbatim modes, Rust-native runtime listed on the model card, no Python service at runtime; replaces the earlier Whisper Tiny choice |
 | Vision fallback candidate A | **UI-TARS-2B-SFT** (`ByteDance-Seed/UI-TARS-2B-SFT`) | Apache-2.0 | Local `llama-server` (llama.cpp, Metal) on loopback | GUI-grounding specialist in the 2B class; GGUF + mmproj conversions exist; benchmark target required by the brief |
 | Vision fallback candidate B (current lightweight alternative) | **Qwen3-VL-2B-Instruct** (`Qwen/Qwen3-VL-2B-Instruct`) | Apache-2.0 | Local `llama-server` (llama.cpp, Metal) on loopback | Current 2B-class general VLM with an official GGUF + mmproj repo; Apache-2.0; same runtime as candidate A |
 | Vision runtime | **llama.cpp / Metal** (`llama-server` sidecar) | MIT | Separate local process, loopback HTTP | One runtime for both candidates; Metal on Apple Silicon; mature multimodal chat endpoint; Rust-reachable (see below) |
@@ -15,13 +15,32 @@ Checked on **2026-12-27** against Hugging Face model-card metadata/API and crate
 
 ## Model cards and licenses (verified)
 
-### Whisper Tiny
+### Cohere Transcribe 2.0 Nano
 
-- Repository: <https://huggingface.co/ggerganov/whisper.cpp> (model card metadata: `license: mit`; default branch checked 2026-12-27).
-- File: `ggml-tiny.en.bin`, **77,704,715 bytes** (77.7 MB / 74.1 MiB), SHA-256 `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`.
-- `ggml-tiny.en.bin` is English-only; the multilingual `ggml-tiny.bin` is the same size if a non-English language is configured. The benchmark defaults to `en` and `.en`.
-- Crate: `whisper-rs 0.16.0` (MIT; wraps whisper.cpp; builds via CMake — `scripts/build-macos.sh --with-whisper` requires `cmake`). No Core ML converter/ANE path is enabled; the benchmark measures the default feature set of `whisper-rs`.
-- Why Tiny: the brief specifically asks to benchmark Whisper Tiny through `whisper-rs`. It is small enough to preload in the menu-bar app and to run locally with no service. Its accuracy on short command phrases (and failure modes such as “four” vs “for”, or “PDF” as letters) is exactly what the speech benchmark is meant to expose: `mean WER`, exact-match count, median/p95 latency, peak RSS and model bytes.
+- Repository: <https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano>; Hugging Face metadata checked 2026-12-27: `license: apache-2.0`, `pipeline_tag: automatic-speech-recognition`, `library_name: transformers`, ungated, last modified 2026-12-14. Languages: Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese, Chinese (14).
+- Model facts from the card: 450M parameters; FastConformer encoder with rotary position embeddings, QK normalization, SwiGLU and RMSNorm plus a lightweight Transformer decoder with grouped-query attention (`cohere_asr_v2`); trained from scratch with cross-entropy plus CTC/boundary heads for timestamps. It supports automatic language detection (best on clips ≥ 4 s; pass a language explicitly for short utterances), `verbatim` or `clean` transcript modes, optional word timestamps (10 ms) and forced alignment. **No native streaming**: it transcribes audio offline after release. Cohere always punctuates.
+- Card-reported accuracy (not re-measured here): 5.77% average English WER on the Open ASR Leaderboard 9-set average, 4.51% average FLEURS error across 14 languages, 0.61% HushBench non-speech output. These are vendor/leaderboard figures, not this project's benchmark.
+- Files used by `cohere-transcribe-rs` (the crate reads four files directly; no Python vocabulary-extraction step):
+
+| File | Bytes | SHA-256 (pinned in `scripts/fetch-models.sh`) |
+|---|---:|---|
+| `config.json` | 1,936 | `257e3681520efc671c34dc065cb04efdb93cb0688ace7654ea2662e5ee506d95` |
+| `processor_config.json` | 1,187 | `c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773` |
+| `tokenizer.json` | 1,816,684 | `e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5` |
+| `model.safetensors` | 912,147,414 | `4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14` |
+| **Total directory** | **913,967,221** | 914.0 MB decimal / 871.6 MiB |
+
+- Runtime chosen: [`cohere-transcribe-rs`](https://crates.io/crates/cohere-transcribe-rs) **2.0.1** (Apache-2.0, repository <https://github.com/second-state/cohere_transcribe_rs>), listed in the model card's ecosystem section as the Rust port by Second State/ByteFuture. It is a complete Rust implementation of the `cohere_asr_v2` architecture; no Python or PyTorch is needed. Latch depends on it with `default-features = false, features = ["mlx"]` behind its own `speech` Cargo feature:
+  - **MLX backend (chosen for macOS Apple Silicon):** runs on the Apple GPU through Metal. The crate builds MLX (fetched by CMake at build time, so the first build needs network access) and the bundled mlx-c with CMake and copies `mlx.metallib` beside the executable; `scripts/build-macos.sh --with-speech` copies it into `Latch.app/Contents/MacOS/`.
+  - **Build prerequisites:** macOS 14+, full Xcode with the Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), and `cmake`. The typed-only build keeps macOS 13+ and needs none of this.
+  - **Behavior in Latch:** one `Model` is loaded per app launch (background preload when `speech.model_dir` is set) and reused behind a mutex; `TranscribeOptions` uses `language` from config (`en` by default, `auto` supported), `transcript_mode` (`clean` by default), `max_tokens = 448`, no word timestamps. `cohere-transcribe-rs` chunks audio longer than about 35 s at quiet points and rejoins transcripts, so push-to-talk is not limited to 30 s.
+  - The crate's alternative `tch-backend` uses libtorch on CPU; Latch does not use it on macOS.
+- Upstream performance reported in the `cohere-transcribe-rs` README (MacBook Pro M4 Pro, 64 GB, warm in-process times; **not measured by Latch**): 0.5B MLX transcribes a 4.2 s clip in ~0.05 s, 8.0 s in ~0.09 s, 44.6 s in ~0.42 s and 312 s in ~1.67 s, with ~0.2 s model load and **~3.9 GB peak memory (includes Metal/GPU memory)**; the libtorch CPU backend uses ~3.0 GB peak and ~0.15 s for the 4.2 s clip. The upstream table lists ~0.9 GB download and ~4 GB runtime RAM for Nano. Latch's own `run-speech-benchmark.sh` measures this machine's latency, peak RSS and model bytes separately.
+- Why this model/runtime: it is a current (December 2026), Apache-2.0, 450M-parameter ASR model with a real Rust in-process runtime and a first-class Apple GPU path, replacing Whisper Tiny (`whisper-rs`, 77.7 MB, English-only `.en` checkpoint). The cost is a much larger download (~914 MB vs ~78 MB), a heavier build (Xcode Metal toolchain + MLX) and higher memory use (~4 GB vs a few hundred MB), which is why push-to-talk remains an optional Cargo feature and model download. Cohere's `clean` mode and low non-speech output rate are useful for dictation, but Latch still validates every transcript through its strict command parser and never guesses.
+- Other Cohere runtimes checked and not chosen for this build:
+  - `cohere-transcribe` 0.1.0 (`tyrchen/cohere-transcribe-rs`) — zero-MLX native Metal 4 Rust engine; very new (0.1.0, few downloads) compared with the model-card-listed `cohere-transcribe-rs 2.0.1`, which upstream reports as transcript-identical to the reference on all 56 nano test runs.
+  - `mlx-audio` (Python/MLX), `transformers` (Python ≥ 3.11, `transformers ≥ 5.27.0`), vLLM, `transcribe.cpp`, `llama.cpp`, CrispASR GGUF, `cohere-asr.c`, `cohere-metal`, `cohere_transcribe_rs` CLI/server — listed on the model card; a separate Python service or external binary would need its RAM and disk counted separately. Cohere Transcribe 2 Nano's GGUF conversions (e.g. CrispASR) remain a possible later runtime to shrink disk/RAM if the Rust MLX path proves too heavy.
+- Validation in this workspace (Linux arm64, not macOS): `speech.rs` compiled and ran against `cohere-transcribe-rs 2.0.1` with its CPU/libtorch backend, loaded the pinned `cohere-transcribe-2.0-nano` directory, and transcribed the official English test clip `tests/audio/en_us-1671__row_000110.wav` from the model repo as “Congress began funding the Obscenity Initiative in fiscal 2005 and specified that the FBI must devote 10 agents to adult pornography.” — WER 0.0 against the released reference transcript after normalization. The macOS MLX backend, Metal build, microphone capture and actual `say`-synthesized command corpus were not run here.
 
 ### UI-TARS-2B-SFT
 
@@ -58,7 +77,7 @@ Checked on **2026-12-27** against Hugging Face model-card metadata/API and crate
 |---|---:|---:|---:|---:|---:|
 | UI-TARS-2B-SFT (Q4_K_M + f16 mmproj) | 1,117.3 MB | 1,331.7 MB | 2,448,975,904 B | 2.45 GB | 2.28 GiB |
 | Qwen3-VL-2B-Instruct (Q4_K_M + F16 mmproj) | 1,107.4 MB | 819.4 MB | 1,926,804,800 B | 1.93 GB | 1.79 GiB |
-| Whisper Tiny English (`ggml-tiny.en.bin`) | — | — | 77,704,715 B | 77.7 MB | 74.1 MiB |
+| Cohere Transcribe 2.0 Nano (`model.safetensors` + config/tokenizer/processor) | 912.1 MB | — | 913,967,221 B | 914.0 MB | 871.6 MiB |
 
 These are **model** sizes and are reported separately from the Latch app bundle size. `latch-bench run --model-size-path <dir>` computes the actual recursive directory size and writes it to the result JSON so a report never depends on hand-typed numbers. Shared system/cache files (e.g. llama.cpp binaries) are not included in model size; `llama-server` is an externally installed executable and is not bundled in `Latch.app`.
 
@@ -105,11 +124,11 @@ If several pass, choose the highest success rate; tie-break by lower wrong-targe
 
 ## Push-to-talk decision
 
-Push-to-talk is kept optional behind `whisper` because it needs a 78 MB download, a CMake-built native dependency and microphone permission. It is valuable independent of the vision gate, but its benchmark must be read before claiming reliability on spoken commands: Whisper Tiny can mishear short words, and Latch never retries or guesses a fuzzy parse. Spoken text goes through the same strict parser; if ASR produces something that is not one of the four commands, the editor shows the parse error and no action is prepared. The reported `mean WER`, exact-match count, latency and RSS in `benchmarks/results/whisper-tiny.json` are the evidence for that trade-off.
+Push-to-talk is kept optional behind the `speech` Cargo feature because it now needs a 914 MB model download, a heavier native build (full Xcode + Metal toolchain + CMake + MLX), around 4 GB of runtime memory according to the upstream Rust port, and microphone permission. It is independent of the vision gate, but its benchmark must still be read before claiming reliability on spoken commands: ASR can mishear short words, and Latch never retries or guesses a fuzzy parse. Spoken text goes through the same strict parser after trailing sentence punctuation (which Cohere always emits) is stripped; if ASR produces something that is not one of the four commands, the editor shows the parse error and no action is prepared. The reported `mean WER`, exact-match count, latency, peak RSS and model bytes in `benchmarks/results/cohere-transcribe-2.0-nano.json` are the evidence for that trade-off.
 
 ## Provenance and reproducibility notes
 
-- Model file SHA-256s in `scripts/fetch-models.sh` were taken from the Hugging Face tree API (`lfs.oid`) on 2026-12-27. Re-check upstream if a repository is updated.
+- Model file SHA-256s in `scripts/fetch-models.sh` were taken from the Hugging Face tree API (`lfs.oid`) on 2026-12-27; the three small Cohere JSON files are non-LFS blobs, so their hashes were computed from the downloaded files and the download was re-verified. Re-check upstream if a repository is updated.
 - Model repositories can change their README or files; pinning file names + hashes is why the fetch script is reproducible. Commit/ref pinning at the file level can be added by replacing `main` with a revision hash in the URLs.
-- Model cards do not replace legal review. Apache-2.0 requires keeping notices; MIT requires the copyright/permission notice. `Latch.app` ships neither model, so distribution of the app alone does not redistribute weights.
+- Model cards do not replace legal review. Apache-2.0 requires keeping notices; MIT requires the copyright/permission notice. `Latch.app` ships none of these model weights, so distribution of the app alone does not redistribute them. The speech build does link MLX/mlx-c and `cohere-transcribe-rs`; keep their MIT/Apache-2.0 notices when distributing binaries.
 - Third-party indexes disagree about UI-TARS-2B-SFT's exact parameter count (roughly 2.2–2.4 B). This does not affect disk sizes, which are measured from the actual files.

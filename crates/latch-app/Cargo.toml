@@ -14,8 +14,8 @@ path = "src/main.rs"
 default = []
 # Include the local vision fallback path (talks only to a loopback llama-server).
 vision = ["latch-macos/vision"]
-# Include push-to-talk capture + Whisper Tiny via whisper-rs.
-whisper = ["latch-macos/whisper"]
+# Include push-to-talk capture + local Cohere Transcribe 2.0 Nano (MLX).
+speech = ["latch-macos/speech"]
 
 [dependencies]
 clap.workspace = true

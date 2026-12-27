@@ -3,7 +3,7 @@
 Two benchmarks are specified:
 
 1. **20-task GUI workflow benchmark** — Accessibility-only vs Accessibility + local vision fallback on the same tasks, across the same two explicitly selected apps.
-2. **Push-to-talk speech benchmark** — Whisper Tiny via `whisper-rs` on 20 synthesized command phrases.
+2. **Push-to-talk speech benchmark** — Cohere Transcribe 2.0 Nano via `cohere-transcribe-rs` (MLX backend) on 20 synthesized command phrases.
 
 Both write raw JSON and are reproducible from the scripts. No benchmark numbers are listed in this document because the workspace was authored on a non-macOS host; see [Results status](#results-status).
 
@@ -90,7 +90,7 @@ Primary summary (per mode, 20 tasks):
 - **Other timings recorded in JSON:** `confirm_to_done_ms` (confirm sent → done event, includes re-validation + action), `app_reported_preview_ms` (the app's internal elapsed from accepted command to preview; useful to compare IPC overhead), and `time_to_decision_ms`.
 - **Peak RSS:** `ps -o rss= -p <pid>` sampled every 20 ms from process start (before `ready`) to shutdown. `peak_rss_app_kb` is `latch-app`'s own peak. `peak_rss_model_server_kb` is a separate column sampled from the `llama-server` PID. Fixture apps and Terminal are not included. RSS includes shared frameworks mapped into the process; unified GPU memory on Apple Silicon is not a separate pool, so don't add the two RSS values to get a hardware requirement.
 - **App size:** recursive byte size of the `Latch.app` bundle (binary + Info.plist + resources). Same binary for all three runs.
-- **Model size:** recursive byte size of the model directory passed as `--model-size-path` (weights + mmproj for vision; or single Whisper file for speech). `llama-server` itself is external and not counted as model size; its version is recorded in `environment.txt`.
+- **Model size:** recursive byte size of the model directory passed as `--model-size-path` (weights + mmproj for vision; or the Cohere Transcribe model directory for speech). `llama-server` itself is external and not counted as model size; its version is recorded in `environment.txt`.
 - **Not counted as success/wrong target:** `not_attempted` (preview never shown), `execution_failed` (confirm sent but action failed), `timeout` (runner deadline 60 s for AX, 90 s for vision; option default 120 s), `harness_error` (fixture unavailable/reset failure).
 
 ### Pre-registered vision ship gate
@@ -119,7 +119,7 @@ brew install llama.cpp cmake           # example; any recent llama.cpp build wit
 ./scripts/fetch-models.sh all
 
 # 2. Build the app (vision client compiled in; still off by default in config), fixtures, runner
-./scripts/build-macos.sh --with-vision --with-whisper --fixtures
+./scripts/build-macos.sh --with-vision --with-speech --fixtures
 cargo build --release --target aarch64-apple-darwin -p latch-bench
 
 # 3. Verify the task manifest and unit tests on the Mac
@@ -164,17 +164,18 @@ $BENCH gate --ax /tmp/ax.json --vision /tmp/ui-tars.json --vision /tmp/qwen3.jso
 ## Push-to-talk speech benchmark
 
 - Corpus: `benchmarks/speech/manifest.json` + `benchmarks/speech/audio/s01.wav … s20.wav` (20 phrases in `benchmarks/speech/phrases.tsv`), synthesized on the test Mac with `say -v Samantha -r 175` and converted to 16 kHz mono 16-bit PCM WAV (`afconvert`). Voice/rate are fixed in `scripts/gen-speech-corpus.sh`; voice availability can vary with installed macOS voices.
-- Engine: the same `speech::Transcriber` and WAV reader used by push-to-talk, loading `models/whisper/ggml-tiny.en.bin` once and transcribing each phrase greedily (`best_of=1`, language `en`, 4 threads by default).
-- Command: `./scripts/run-speech-benchmark.sh [--out path]`, which calls `latch-app --speech-bench benchmarks/speech/manifest.json --whisper-model … --out benchmarks/results/whisper-tiny.json`. `latch-app` must be built with `--with-whisper`.
-- Output JSON (`SpeechBenchReport`): engine string, model path and bytes, item count, **mean WER**, exact-match count, **latency ms summary (median/p95 over per-file transcription calls)**, **peak RSS bytes** via `getrusage(RUSAGE_SELF).ru_maxrss` + model bytes, and per-item `{reference, hypothesis, wer, latency_ms}`.
-- WER normalization: lowercase, split on non-alphanumeric except apostrophes, ignore empty tokens, Levenshtein distance over words divided by reference word count. “four” vs “for” is one substitution over three words (WER 1/3).
-- Model loading is done before timing starts; the reported peak RSS includes the loaded context. The 20 phrases are also the source of truth for spoken-command experiments with the real hotkey path, but the benchmark itself calls the transcription engine directly and does not simulate hotkey timing.
+- Engine: the same `speech::Transcriber` (`cohere-transcribe-rs 2.0.1`, MLX/Metal backend) and WAV reader used by push-to-talk. The Cohere Transcribe 2.0 Nano directory `models/speech/cohere-transcribe-2.0-nano` is validated and loaded once; each phrase is transcribed with `language = en` (or `auto` via `--language auto`) and `transcript_mode = clean` by default (`verbatim` selectable), greedy decoding, no word timestamps. The model always punctuates; the benchmark scores the **raw transcript** against the reference, it does not strip punctuation. The app's voice-command path strips trailing sentence punctuation before parsing.
+- Command: `./scripts/run-speech-benchmark.sh [--out path]`, which calls `latch-app --speech-bench benchmarks/speech/manifest.json --speech-model-dir models/speech/cohere-transcribe-2.0-nano --language en --transcript-mode clean --out benchmarks/results/cohere-transcribe-2.0-nano.json`. `latch-app` must be built with `--with-speech` (macOS 14+, full Xcode + Metal toolchain, cmake).
+- Output JSON (`SpeechBenchReport`): engine/backend strings, language, transcript mode, model directory and recursive **model bytes** (4 files, 913,967,221 B for this checkpoint), item count, **mean WER**, exact-match count, **latency ms summary (median/p95 over per-file transcription calls, warm in-process model)**, **peak RSS bytes** via `getrusage(RUSAGE_SELF).ru_maxrss` (on macOS this includes GPU/unified memory touched by the process as reported by the OS) and per-item `{reference, hypothesis, wer, latency_ms}`.
+- WER normalization: lowercase, split on non-alphanumeric except apostrophes, ignore empty tokens, Levenshtein distance over words divided by reference word count. “four” vs “for” is one substitution over three words (WER 1/3). Punctuation and capitalization therefore do not affect the score.
+- Model loading is done before timing starts; the reported peak RSS includes the loaded model (upstream reports ~3.9 GB peak for the 0.5B MLX model on an M4 Pro, so treat low-memory Macs accordingly). The 20 phrases are also the source of truth for spoken-command experiments with the real hotkey path, but the benchmark itself calls the transcription engine directly and does not simulate hotkey timing.
+- Language / mode sensitivity: run with `LATCH_SPEECH_LANG=auto` or `LATCH_SPEECH_MODE=verbatim` to check the effect of automatic language detection or filler-preserving transcripts. `LATCH_SPEECH_LANG` accepts any Cohere-supported code: `ar de el en es fr it ja ko nl pl pt vi zh`, or `auto`.
 
 ## Results status
 
 **No measured results are reported here yet.** This repository was prepared in a Linux arm64 environment without macOS/AppKit, TCC, Metal or `llama.cpp`. Writing down success rates, RAM, latency or WER from imagination would defeat the purpose of the gate. The intended workflow is:
 
-1. Run `scripts/run-benchmark.sh` and `scripts/run-speech-benchmark.sh` on the Apple Silicon target.
+1. Run `scripts/run-benchmark.sh` and `scripts/run-speech-benchmark.sh` on the Apple Silicon target (macOS 14+ for the MLX speech build).
 2. Commit the generated `benchmarks/results/run-*/` directory (raw JSON + report + gate; logs optionally).
 3. Update this section with the measured table and gate decision, or state that vision is not shipped.
 

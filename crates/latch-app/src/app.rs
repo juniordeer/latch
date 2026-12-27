@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use latch_core::command::{parse as parse_command, Action};
+use latch_core::command::{normalize_spoken_command, parse as parse_command, Action};
 use latch_core::config::{Config, VisionMode};
 use latch_core::gate::WorkflowGate;
 use latch_core::geometry::{Point, Rect};
@@ -171,7 +171,7 @@ pub struct AppIvars {
     hotkeys: RefCell<Option<HotkeyRegistration>>,
     tx: Sender<AppEvent>,
     rx: Mutex<Receiver<AppEvent>>,
-    whisper_slot: Arc<Mutex<Option<Arc<speech::Transcriber>>>>,
+    speech_slot: speech::TranscriberSlot,
 }
 
 define_class!(
@@ -246,7 +246,7 @@ impl AppDelegate {
             hotkeys: RefCell::new(None),
             tx,
             rx: Mutex::new(rx),
-            whisper_slot: Arc::new(Mutex::new(None)),
+            speech_slot: Arc::new(Mutex::new(None)),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
@@ -357,17 +357,20 @@ impl AppDelegate {
         }
 
         if speech::speech_available() {
-            let model = self.ivars().config.borrow().speech.whisper_model.clone();
+            let model = self.ivars().config.borrow().speech.model_dir.clone();
             if let Some(model) = model {
-                let (language, threads) = {
+                let (language, transcript_mode) = {
                     let cfg = self.ivars().config.borrow();
-                    (cfg.speech.language.clone(), cfg.speech.threads)
+                    (
+                        cfg.speech.language.clone(),
+                        cfg.speech.transcript_mode.clone(),
+                    )
                 };
                 speech::spawn_transcriber_load(
                     PathBuf::from(model),
                     language,
-                    threads,
-                    self.ivars().whisper_slot.clone(),
+                    transcript_mode,
+                    self.ivars().speech_slot.clone(),
                 );
             }
         }
@@ -378,7 +381,7 @@ impl AppDelegate {
             "version": env!("CARGO_PKG_VERSION"),
             "vision_mode": match config.vision.mode { VisionMode::Off => "ax", VisionMode::Fallback => "ax+vision" },
             "vision_feature": cfg!(feature = "vision"),
-            "speech_feature": cfg!(feature = "whisper"),
+            "speech_feature": cfg!(feature = "speech"),
             "allowlist": config.allowlist,
         }));
 
@@ -1373,21 +1376,23 @@ impl AppDelegate {
         if !speech::speech_available() {
             self.show_toast(
                 "Push-to-talk unavailable",
-                "This build has no speech support. Rebuild on macOS with --features whisper; typed commands still work.",
+                "This build has no speech support. Rebuild on macOS with --with-speech; typed commands still work.",
             );
             return;
         }
-        let Some(model_path) = speech_cfg.whisper_model.clone() else {
+        let Some(model_dir) = speech_cfg.model_dir.clone() else {
             self.show_toast(
                 "Push-to-talk unavailable",
-                "Set speech.whisper_model in config.json to a local ggml-tiny(.en).bin file. Typed commands need no model.",
+                "Set speech.model_dir in config.json to the local Cohere Transcribe 2.0 Nano directory. Typed commands need no model.",
             );
             return;
         };
-        if !std::path::Path::new(&model_path).is_file() {
+        if !PathBuf::from(&model_dir).is_dir() {
             self.show_toast(
-                "Whisper model missing",
-                &format!("No model file at {model_path}. Run scripts/fetch-models.sh or update config.json."),
+                "Cohere Transcribe model missing",
+                &format!(
+                    "No model directory at {model_dir}. Run scripts/fetch-models.sh speech or update config.json."
+                ),
             );
             return;
         }
@@ -1404,7 +1409,7 @@ impl AppDelegate {
                 self.ui().panel.show_hud(
                     "Listening…",
                     &format!(
-                        "Release ⌥V to transcribe. Target: {}.\nAudio is processed locally and is never written to disk.",
+                        "Release ⌥V to transcribe. Target: {}.\nAudio is processed locally by Cohere Transcribe 2.0 Nano and is never written to disk.",
                         target.name
                     ),
                 );
@@ -1434,34 +1439,28 @@ impl AppDelegate {
             }
         };
         let speech_cfg = self.ivars().config.borrow().speech.clone();
-        let Some(model_path) = speech_cfg.whisper_model.clone() else {
-            self.abort("speech_failed: no Whisper model configured".into(), true);
+        let Some(model_dir) = speech_cfg.model_dir.clone() else {
+            self.abort(
+                "speech_failed: no Cohere Transcribe model directory configured".into(),
+                true,
+            );
             return;
         };
         self.ivars().state.borrow_mut().phase = Some(UiPhase::Transcribing);
         self.ui().panel.show_hud(
             "Transcribing…",
-            "Whisper Tiny is running locally on this Mac. ⌃⌥⌘. cancels.",
+            "Cohere Transcribe 2.0 Nano is running locally on this Mac. ⌃⌥⌘. cancels.",
         );
 
-        let cached = self
-            .ivars()
-            .whisper_slot
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
         let speech_tx = self.speech_forwarder();
-        if let Some(transcriber) = cached {
-            speech::spawn_transcription_shared(transcriber, samples, speech_tx);
-        } else {
-            speech::spawn_transcription(
-                PathBuf::from(model_path),
-                speech_cfg.language,
-                speech_cfg.threads,
-                samples,
-                speech_tx,
-            );
-        }
+        speech::spawn_transcription_job(
+            self.ivars().speech_slot.clone(),
+            PathBuf::from(model_dir),
+            speech_cfg.language,
+            speech_cfg.transcript_mode,
+            samples,
+            speech_tx,
+        );
     }
 
     /// The speech module reports on its own channel; bridge it into the UI
@@ -1487,8 +1486,12 @@ impl AppDelegate {
         }
         match event {
             SpeechEvent::Transcribed { text } => {
-                eprintln!("latch: heard '{text}'");
-                self.submit_text(&text);
+                // Cohere Transcribe always punctuates and capitalizes. Strip
+                // trailing sentence punctuation (including inside a closing
+                // quote) before the strict command parser sees the text.
+                let spoken = normalize_spoken_command(&text);
+                eprintln!("latch: heard '{text}' -> command '{spoken}'");
+                self.submit_text(&spoken);
             }
             SpeechEvent::Failed { message } => {
                 self.abort(format!("speech_failed: {message}"), true);

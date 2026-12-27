@@ -60,20 +60,24 @@ impl Default for VisionConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeechConfig {
-    /// Optional path to a whisper.cpp GGML model, e.g. ggml-tiny.en.bin.
-    /// Push-to-talk stays unavailable until this is set and Latch is built
-    /// with the `whisper` feature.
-    pub whisper_model: Option<String>,
+    /// Optional path to a local Cohere Transcribe 2.0 Nano model directory
+    /// containing config.json, processor_config.json, tokenizer.json and
+    /// model.safetensors. Push-to-talk stays unavailable until this is set and
+    /// Latch is built with the `speech` feature.
+    pub model_dir: Option<String>,
+    /// A supported language code (`en`, `de`, ...) or `auto` for detection.
     pub language: String,
-    pub threads: u32,
+    /// `"clean"` drops fillers and repetitions (default for spoken commands);
+    /// `"verbatim"` keeps them; `None` uses the model's default (verbatim).
+    pub transcript_mode: Option<String>,
 }
 
 impl Default for SpeechConfig {
     fn default() -> Self {
         Self {
-            whisper_model: None,
+            model_dir: None,
             language: "en".to_string(),
-            threads: 4,
+            transcript_mode: Some("clean".to_string()),
         }
     }
 }
@@ -97,6 +101,8 @@ pub enum ConfigError {
     DuplicateBundleId(String),
     #[error("vision server URL must be loopback http:// (got {0})")]
     NonLoopbackVisionUrl(String),
+    #[error("invalid speech configuration: {0}")]
+    InvalidSpeech(String),
     #[error("could not read {path}: {source}")]
     Io {
         path: String,
@@ -125,6 +131,25 @@ impl Config {
                 .any(|other| other.bundle_id == app.bundle_id)
             {
                 return Err(ConfigError::DuplicateBundleId(app.bundle_id.clone()));
+            }
+        }
+        if self.speech.language.trim().is_empty() {
+            return Err(ConfigError::InvalidSpeech(
+                "language must not be empty (use a language code or \"auto\")".into(),
+            ));
+        }
+        if let Some(mode) = &self.speech.transcript_mode {
+            if mode != "clean" && mode != "verbatim" {
+                return Err(ConfigError::InvalidSpeech(format!(
+                    "transcript_mode must be \"clean\" or \"verbatim\" (got {mode:?})"
+                )));
+            }
+        }
+        if let Some(dir) = &self.speech.model_dir {
+            if dir.trim().is_empty() {
+                return Err(ConfigError::InvalidSpeech(
+                    "model_dir must not be empty when set".into(),
+                ));
             }
         }
         if self.vision.mode == VisionMode::Fallback {
@@ -258,7 +283,21 @@ mod tests {
         let cfg = Config::default();
         assert_eq!(cfg.vision.mode, VisionMode::Off);
         assert!(cfg.allowlist.is_empty());
-        assert!(cfg.speech.whisper_model.is_none());
+        assert!(cfg.speech.model_dir.is_none());
+        assert_eq!(cfg.speech.transcript_mode.as_deref(), Some("clean"));
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_speech_settings() {
+        let mut cfg = Config::default();
+        cfg.speech.transcript_mode = Some("loud".into());
+        assert!(matches!(cfg.validate(), Err(ConfigError::InvalidSpeech(_))));
+        cfg.speech.transcript_mode = None;
+        cfg.speech.language = "  ".into();
+        assert!(matches!(cfg.validate(), Err(ConfigError::InvalidSpeech(_))));
+        cfg.speech.language = "en".into();
+        cfg.speech.model_dir = Some("  ".into());
+        assert!(matches!(cfg.validate(), Err(ConfigError::InvalidSpeech(_))));
     }
 }

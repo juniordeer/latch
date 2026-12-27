@@ -10,8 +10,8 @@
     "timeout_ms": 30000
   },
   "speech": {
-    "whisper_model": null,
+    "model_dir": null,
     "language": "en",
-    "threads": 4
+    "transcript_mode": "clean"
   }
 }

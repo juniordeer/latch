@@ -86,6 +86,51 @@ pub enum ParseError {
 pub const MAX_SCROLL_LINES: u32 = 20;
 pub const DEFAULT_SCROLL_LINES: u32 = 3;
 
+/// Normalize raw speech-to-text output before parsing it as a spoken command.
+///
+/// Cohere Transcribe always punctuates and capitalizes its transcripts, so a
+/// spoken `click Save Draft` arrives as `Click Save Draft.`. Command parsing is
+/// case-insensitive, but trailing sentence punctuation would otherwise become
+/// part of a target or typed text. This strips trailing sentence punctuation
+/// (including inside a closing quote) while leaving the words untouched.
+pub fn normalize_spoken_command(text: &str) -> String {
+    fn strip_end(s: &mut String) {
+        while let Some(c) = s.chars().last() {
+            if c.is_whitespace() || matches!(c, '.' | ',' | '!' | '?' | ';' | ':') {
+                s.pop();
+            } else {
+                break;
+            }
+        }
+    }
+
+    let mut s = text.trim().to_string();
+    strip_end(&mut s);
+    // Remove sentence punctuation that sits inside a trailing quoted phrase,
+    // e.g. `Type "Quarterly plan."` -> `Type "Quarterly plan"`.
+    for (open, close) in [('"', '"'), ('\'', '\''), ('“', '”'), ('‘', '’')] {
+        if !s.ends_with(close) {
+            continue;
+        }
+        let content_end = s.len() - close.len_utf8();
+        if let Some(open_idx) = s[..content_end].rfind(open) {
+            let inner_start = open_idx + open.len_utf8();
+            if inner_start <= content_end {
+                let mut inner = s[inner_start..content_end].to_string();
+                strip_end(&mut inner);
+                let mut rebuilt = String::with_capacity(s.len());
+                rebuilt.push_str(&s[..inner_start]);
+                rebuilt.push_str(&inner);
+                rebuilt.push(close);
+                s = rebuilt;
+            }
+            break;
+        }
+    }
+    strip_end(&mut s);
+    s
+}
+
 pub fn parse(input: &str) -> Result<Command, ParseError> {
     let raw = input.trim().to_string();
     if raw.is_empty() {
@@ -140,7 +185,11 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
                 if amount_seen {
                     return Err(ParseError::BadScrollAmount);
                 }
-                let parsed: u32 = lower.parse().map_err(|_| ParseError::BadScrollAmount)?;
+                let parsed: u32 = lower
+                    .parse()
+                    .ok()
+                    .or_else(|| number_word(&lower))
+                    .ok_or(ParseError::BadScrollAmount)?;
                 if parsed == 0 || parsed > MAX_SCROLL_LINES {
                     return Err(ParseError::BadScrollAmount);
                 }
@@ -154,6 +203,33 @@ pub fn parse(input: &str) -> Result<Command, ParseError> {
         }
         _ => Err(ParseError::UnknownVerb(verb_raw.to_string())),
     }
+}
+
+/// Small English number words accepted for spoken scroll amounts.
+fn number_word(word: &str) -> Option<u32> {
+    Some(match word {
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        "thirteen" => 13,
+        "fourteen" => 14,
+        "fifteen" => 15,
+        "sixteen" => 16,
+        "seventeen" => 17,
+        "eighteen" => 18,
+        "nineteen" => 19,
+        "twenty" => 20,
+        _ => return None,
+    })
 }
 
 fn parse_target(rest: &str, verb: &'static str) -> Result<String, ParseError> {
@@ -316,6 +392,20 @@ mod tests {
                 lines: 20
             }
         );
+        assert_eq!(
+            parse("scroll down four").unwrap().action,
+            Action::Scroll {
+                direction: ScrollDirection::Down,
+                lines: 4
+            }
+        );
+        assert_eq!(
+            parse("scroll up by twelve lines").unwrap().action,
+            Action::Scroll {
+                direction: ScrollDirection::Up,
+                lines: 12
+            }
+        );
     }
 
     #[test]
@@ -345,6 +435,42 @@ mod tests {
         assert_eq!(
             parse("focus"),
             Err(ParseError::MissingTarget { verb: "focus" })
+        );
+    }
+
+    #[test]
+    fn normalizes_punctuated_spoken_transcripts() {
+        assert_eq!(
+            normalize_spoken_command("Click Save Draft."),
+            "Click Save Draft"
+        );
+        assert_eq!(
+            normalize_spoken_command("  Scroll down three! "),
+            "Scroll down three"
+        );
+        assert_eq!(
+            normalize_spoken_command("Type \"Quarterly plan.\""),
+            "Type \"Quarterly plan\""
+        );
+        assert_eq!(
+            normalize_spoken_command("Click \"Save Draft\"."),
+            "Click \"Save Draft\""
+        );
+        assert_eq!(normalize_spoken_command("focus Notes?"), "focus Notes");
+        let scroll = parse(&normalize_spoken_command("Scroll down three.")).unwrap();
+        assert_eq!(
+            scroll.action,
+            Action::Scroll {
+                direction: ScrollDirection::Down,
+                lines: 3
+            }
+        );
+        let cmd = parse(&normalize_spoken_command("Click Save Draft.")).unwrap();
+        assert_eq!(
+            cmd.action,
+            Action::Click {
+                target: "Save Draft".into()
+            }
         );
     }
 }

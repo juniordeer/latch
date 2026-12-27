@@ -17,4 +17,6 @@ Each `run-<UTC timestamp>/` contains:
 - `environment.txt` — hardware, OS, Rust, llama.cpp version, high-level build info
 - `llama-server-<model>.log` — local server log (Metal offload, load time, errors)
 
+`scripts/run-speech-benchmark.sh` writes `cohere-transcribe-2.0-nano.json` here (raw per-phrase transcripts, WER, latency, peak RSS).
+
 See `docs/BENCHMARK.md` for metric definitions and the exact commands.

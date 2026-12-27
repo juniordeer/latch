@@ -2,13 +2,14 @@
 # Optional model downloader for benchmarks. The app itself never downloads
 # anything, and typed commands do not need any of these files.
 #
-#   scripts/fetch-models.sh whisper        # ggml-tiny.en.bin (77.7 MB, MIT)
+#   scripts/fetch-models.sh speech         # Cohere Transcribe 2.0 Nano (914 MB, Apache-2.0)
 #   scripts/fetch-models.sh ui-tars        # UI-TARS-2B-SFT Q4_K_M + mmproj (2.45 GB, Apache-2.0)
 #   scripts/fetch-models.sh qwen3-vl       # Qwen3-VL-2B-Instruct Q4_K_M + mmproj F16 (1.93 GB, Apache-2.0)
 #   scripts/fetch-models.sh all
 #
 # Every file is checked against the SHA-256 from the Hugging Face LFS metadata
-# recorded below. Downloads are resumable; nothing is executed.
+# (or the downloaded file for small JSON files) recorded below. Downloads are
+# resumable; nothing is executed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,10 +36,19 @@ fetch() {
   echo "verified     $dest"
 }
 
-fetch_whisper() {
-  fetch "ggerganov/whisper.cpp" "ggml-tiny.en.bin" \
-    "$MODELS_DIR/whisper/ggml-tiny.en.bin" \
-    "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+fetch_speech() {
+  local dir="$MODELS_DIR/speech/cohere-transcribe-2.0-nano"
+  local repo="CohereLabs/cohere-transcribe-2.0-nano"
+  # The four files read by cohere-transcribe-rs. config/processor/tokenizer are
+  # small non-LFS blobs, so their hashes were computed from the downloaded files.
+  fetch "$repo" "config.json" "$dir/config.json" \
+    "257e3681520efc671c34dc065cb04efdb93cb0688ace7654ea2662e5ee506d95"
+  fetch "$repo" "processor_config.json" "$dir/processor_config.json" \
+    "c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773"
+  fetch "$repo" "tokenizer.json" "$dir/tokenizer.json" \
+    "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"
+  fetch "$repo" "model.safetensors" "$dir/model.safetensors" \
+    "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14"
 }
 
 fetch_ui_tars() {
@@ -62,11 +72,15 @@ fetch_qwen3_vl() {
 }
 
 case "${1:-all}" in
-  whisper) fetch_whisper ;;
+  speech|cohere) fetch_speech ;;
+  whisper)
+    echo "Whisper Tiny was replaced by Cohere Transcribe 2.0 Nano; use: $0 speech" >&2
+    exit 2
+    ;;
   ui-tars) fetch_ui_tars ;;
   qwen3-vl) fetch_qwen3_vl ;;
-  all) fetch_whisper; fetch_ui_tars; fetch_qwen3_vl ;;
-  *) echo "usage: $0 [whisper|ui-tars|qwen3-vl|all]" >&2; exit 2 ;;
+  all) fetch_speech; fetch_ui_tars; fetch_qwen3_vl ;;
+  *) echo "usage: $0 [speech|ui-tars|qwen3-vl|all]" >&2; exit 2 ;;
 esac
 
-echo "Model licenses: Whisper Tiny (MIT, whisper.cpp); UI-TARS-2B-SFT (Apache-2.0, ByteDance-Seed); Qwen3-VL-2B-Instruct (Apache-2.0, Qwen). See docs/MODEL_EVALUATION.md."
+echo "Model licenses: Cohere Transcribe 2.0 Nano (Apache-2.0, Cohere Labs); UI-TARS-2B-SFT (Apache-2.0, ByteDance-Seed); Qwen3-VL-2B-Instruct (Apache-2.0, Qwen). See docs/MODEL_EVALUATION.md."

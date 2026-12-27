@@ -14,7 +14,9 @@ pub mod preview;
 pub mod resolve;
 pub mod vision;
 
-pub use command::{parse as parse_command, Action, Command, ScrollDirection};
+pub use command::{
+    normalize_spoken_command, parse as parse_command, Action, Command, ScrollDirection,
+};
 pub use config::{
     AllowedApp, Config, ConfigError, SpeechConfig, VisionConfig, VisionMode, MAX_ALLOWED_APPS,
 };
