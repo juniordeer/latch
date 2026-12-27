@@ -21,7 +21,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Verification status.** Latch was authored and tested on a Linux arm64 host. `cargo test --workspace` passes (49 tests), and the macOS app, native layer, fixtures, and benchmark crate type-check against `aarch64-apple-darwin`. The Cohere speech module compiles against `cohere-transcribe-rs 2.0.1`, and the real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English test clip correctly through that crate's host CPU backend. **The macOS app itself — AppKit, TCC, MLX/Metal, `llama.cpp`, and the real benchmark runs — has not been executed here.** No benchmark numbers are claimed. See [Verification](#-verification).
+> **Verification status.** **GitHub Actions builds both Latch variants on a real Apple Silicon `macos-15` runner.** The typed-only job passes the unit tests, compiles and ad-hoc signs `Latch.app`, verifies the `arm64` Mach-O, and uploads a zip. The full job compiles and links the vision + **Cohere Transcribe 2.0 Nano** speech build (MLX/Metal), signs `mlx.metallib` and the bundle, then verifies the signature after a DMG round-trip. On the Linux arm64 host, `cargo test --workspace` passes 49 tests and the real Cohere weights transcribed an official English clip with WER 0.0 using the crate's CPU backend. **Interactive macOS behavior (TCC prompts, hotkeys, overlay, live MLX transcription) and benchmark numbers are not measured yet** — no numbers are fabricated. See [Verification](#-verification).
 
 ## ✨ Why Latch?
 
@@ -255,15 +255,16 @@ The default build has **no browser framework, no async runtime, no network clien
 
 | Check | Result |
 |:--|:--|
+| GitHub Actions · **Test & build typed-only app (arm64)** on `macos-15` | ✅ Passes — `cargo test --workspace`, builds + ad-hoc signs `Latch.app`, verifies `arm64` Mach-O and code signature, packages `Latch-typed-macos-arm64.zip` + fixtures |
+| GitHub Actions · **Build full app — vision + Cohere speech (arm64)** on `macos-15` | ✅ Passes — compiles and links `cohere-transcribe-rs`/MLX, signs `mlx.metallib` then the app, builds the fixtures, packages a `.dmg`, and verifies the app signature after mounting the DMG |
 | `cargo test --workspace` on Linux arm64 | ✅ **49 tests pass** — parser, spoken normalization, resolver/ambiguity, gate, window-drift, loopback HTTP, vision parsing, metrics/WER, config, task manifest, benchmark classification |
-| `cargo check --workspace --target aarch64-apple-darwin` | ✅ Passes — AppKit/AX/overlay/fixtures/native app type-check |
-| `cargo check -p latch-app --features vision --target aarch64-apple-darwin` | ✅ Passes |
-| `speech.rs` against `cohere-transcribe-rs 2.0.1` | ✅ Compiles; real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English model-repo clip on the host with the CPU/libtorch backend — **WER 0.0** |
+| `cargo check --workspace --target aarch64-apple-darwin` / vision feature | ✅ Passes — AppKit/AX/overlay/fixtures/native app type-check |
+| `speech.rs` against `cohere-transcribe-rs 2.0.1` on the host | ✅ Compiles; real Cohere Transcribe 2.0 Nano weights loaded and transcribed an official English model-repo clip with the CPU/libtorch backend — **WER 0.0** |
 | Benchmark runner / report / gate | ✅ Runner protocol, report tables and gate decisions exercised end-to-end with mock fixtures on the host |
-| Native macOS runtime, MLX/Metal build, TCC, `llama-server`, real 20-task and speech benchmarks | ⏳ **Not run here** — requires an Apple Silicon Mac |
+| Interactive macOS runtime — TCC prompts, hotkeys, overlay, live MLX transcription, `llama-server` vision, real 20-task + 20-phrase benchmarks | ⏳ **Not run** — requires an Apple Silicon Mac with model downloads and GUI permissions; CI intentionally stops at build/sign/package |
 
-> [!WARNING]
-> The host-side Cohere run validates the model files and the Rust API against the CPU backend — it is **not** a measurement of the macOS MLX/Metal speed, memory use, or synthesized-speech WER. Those numbers appear only after running the scripts on Apple Silicon; nothing is fabricated to fill the gap.
+> [!NOTE]
+> **What CI proves:** both executables compile and link for Apple Silicon, the Cohere MLX speech build builds and packages correctly, and the bundle signatures verify. **What CI does not prove:** live transcription accuracy/speed, interactive UX, TCC behavior, vision quality, or any benchmark number. Those come only from running the scripts in [Benchmarks](#-benchmarks) on an Apple Silicon Mac.
 
 ## 📊 Benchmarks
 
