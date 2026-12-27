@@ -1,0 +1,180 @@
+name: Build macOS app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  typed:
+    name: Test & build typed-only app (arm64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
+
+      - name: Host toolchain info
+        run: |
+          uname -a
+          sw_vers
+          rustc --version
+          cargo --version
+          xcodebuild -version
+
+      - name: Unit tests
+        run: cargo test --workspace --locked
+
+      - name: Build Latch.app + benchmark fixtures
+        run: ./scripts/build-macos.sh --fixtures
+
+      - name: Verify executable and signature
+        run: |
+          set -euo pipefail
+          BIN=dist/Latch.app/Contents/MacOS/latch-app
+          file "$BIN"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "architectures: $ARCHS"
+          test "$ARCHS" = "arm64"
+          codesign --verify --verbose=2 dist/Latch.app
+          "$BIN" --help | head -20
+          plutil -lint dist/Latch.app/Contents/Info.plist
+
+      - name: Package artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist/artifacts
+          ditto -c -k --keepParent dist/Latch.app dist/artifacts/Latch-typed-macos-arm64.zip
+          ditto -c -k --keepParent dist/fixtures dist/artifacts/Latch-fixtures-macos-arm64.zip
+          (cd dist/artifacts && shasum -a 256 *.zip > SHA256SUMS.txt)
+          ls -lh dist/artifacts
+          {
+            echo "### Latch typed-only build (macOS arm64)"
+            echo
+            echo '```'
+            cat dist/artifacts/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Latch.app (typed-only)
+        uses: actions/upload-artifact@v4
+        with:
+          name: latch-typed-macos-arm64
+          path: dist/artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  full:
+    name: Build full app — vision + Cohere speech (arm64)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-full-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
+
+      - name: Host toolchain info
+        run: |
+          uname -a
+          sw_vers
+          rustc --version
+          cargo --version
+          xcodebuild -version
+          df -h /
+
+      - name: Ensure cmake and Metal toolchain
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+          if ! xcrun -sdk macosx --find metal >/dev/null 2>&1; then
+            echo "Metal compiler missing; installing the Xcode Metal toolchain..."
+            sudo xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx --find metal
+
+      - name: Build full Latch.app + benchmark fixtures
+        run: ./scripts/build-macos.sh --with-vision --with-speech --fixtures
+
+      - name: Verify executable, MLX runtime and signature
+        run: |
+          set -euo pipefail
+          BIN=dist/Latch.app/Contents/MacOS/latch-app
+          file "$BIN"
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "architectures: $ARCHS"
+          test "$ARCHS" = "arm64"
+          test -f dist/Latch.app/Contents/MacOS/mlx.metallib
+          codesign --verify --verbose=2 dist/Latch.app
+          "$BIN" --help | head -30
+          "$BIN" --help | grep -q -- '--speech-model-dir'
+          plutil -lint dist/Latch.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" dist/Latch.app/Contents/Info.plist
+          df -h /
+
+      - name: Package artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist/artifacts
+          ditto -c -k --keepParent dist/Latch.app dist/artifacts/Latch-full-macos-arm64.zip
+          ditto -c -k --keepParent dist/fixtures dist/artifacts/Latch-fixtures-macos-arm64.zip
+          (cd dist/artifacts && shasum -a 256 *.zip > SHA256SUMS.txt)
+          ls -lh dist/artifacts
+          {
+            echo "### Latch full build — vision + Cohere Transcribe speech (macOS arm64)"
+            echo
+            echo '```'
+            cat dist/artifacts/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Latch.app (full)
+        uses: actions/upload-artifact@v4
+        with:
+          name: latch-full-macos-arm64
+          path: dist/artifacts/
+          if-no-files-found: error
+          retention-days: 14

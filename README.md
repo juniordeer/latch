@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-22c55e?style=for-the-badge" alt="MIT OR Apache-2.0" />
     <img src="https://img.shields.io/badge/Telemetry-none-ef4444?style=for-the-badge" alt="No telemetry" />
     <img src="https://img.shields.io/badge/Stage-MVP-3b82f6?style=for-the-badge" alt="Stage MVP" />
+    <a href="https://github.com/juniordeer/latch/actions/workflows/build.yml"><img src="https://github.com/juniordeer/latch/actions/workflows/build.yml/badge.svg?branch=main" alt="Build macOS app" /></a>
   </p>
   <p>
     <a href="#-quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
@@ -74,6 +75,11 @@ open dist/Latch.app
 ```
 
 On first launch, grant **Accessibility** access, then pick two apps via **Choose Allowed Apps…**. Full permission walkthrough: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+
+> [!TIP]
+> **Prebuilt app bundles are produced by GitHub Actions.** Every push to `main` (and every pull request / manual run) triggers [**Build macOS app**](.github/workflows/build.yml) on an Apple Silicon `macos-15` runner. It tests the workspace, builds and signs `Latch.app`, verifies the `arm64` Mach-O and code signature, and uploads zipped artifacts under the run's **Artifacts** section:
+> - `latch-typed-macos-arm64` — typed-only `Latch.app`, fixtures, SHA-256 checksums
+> - `latch-full-macos-arm64` — vision + Cohere Transcribe 2.0 Nano speech build, with `mlx.metallib`, fixtures, SHA-256 checksums
 
 ```text
 click Save Draft        → highlight Save Draft → ⌥↩ → clicks it
@@ -324,6 +330,7 @@ latch/
 │   ├── MODEL_EVALUATION.md
 │   └── PERMISSIONS.md
 ├── packaging/             Info.plist files for Latch + fixtures
+├── .github/workflows/     build.yml — CI on Apple Silicon macOS runners
 └── scripts/
     ├── build-macos.sh
     ├── fetch-models.sh
