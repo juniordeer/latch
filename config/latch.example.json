@@ -1,0 +1,17 @@
+{
+  "allowlist": [
+    { "bundle_id": "com.latch.fixture.desk", "name": "DeskFixture" },
+    { "bundle_id": "com.latch.fixture.inbox", "name": "InboxFixture" }
+  ],
+  "vision": {
+    "mode": "off",
+    "server_url": "http://127.0.0.1:8080",
+    "model": "ui-tars-2b-sft",
+    "timeout_ms": 30000
+  },
+  "speech": {
+    "whisper_model": null,
+    "language": "en",
+    "threads": 4
+  }
+}

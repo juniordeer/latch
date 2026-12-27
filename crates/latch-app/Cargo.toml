@@ -1,0 +1,31 @@
+[package]
+name = "latch-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Offline-first confirmation-first macOS desktop assistant"
+
+[[bin]]
+name = "latch-app"
+path = "src/main.rs"
+
+[features]
+default = []
+# Include the local vision fallback path (talks only to a loopback llama-server).
+vision = ["latch-macos/vision"]
+# Include push-to-talk capture + Whisper Tiny via whisper-rs.
+whisper = ["latch-macos/whisper"]
+
+[dependencies]
+clap.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+latch-core.workspace = true
+latch-macos.workspace = true
+serde_json.workspace = true
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = ["NSAlert", "NSApplication", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSStatusBar", "NSStatusItem", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSGeometry", "NSNotification", "NSObject", "NSString", "NSTimer", "NSURL"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFBase"] }
+objc2-application-services = { version = "0.3.2", features = ["AXUIElement"] }

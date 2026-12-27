@@ -1,0 +1,61 @@
+[package]
+name = "latch-fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Benchmark fixture apps for Latch (macOS)"
+
+[lib]
+name = "latch_fixtures"
+path = "src/lib.rs"
+
+[[bin]]
+name = "latch-desk-fixture"
+path = "src/bin/latch-desk-fixture.rs"
+
+[[bin]]
+name = "latch-inbox-fixture"
+path = "src/bin/latch-inbox-fixture.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSAccessibility",
+    "NSAccessibilityProtocols",
+    "NSApplication",
+    "NSBezierPath",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSScreen",
+    "NSScrollView",
+    "NSStringDrawing",
+    "NSText",
+    "NSTextField",
+    "NSTextView",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSArray",
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "NSTimer",
+] }

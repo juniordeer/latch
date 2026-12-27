@@ -1,0 +1,20 @@
+s01	click New Note
+s02	click Duplicate
+s03	click Save Draft
+s04	type Quarterly plan
+s05	type Follow up with design
+s06	focus Title
+s07	focus Notes
+s08	scroll down four
+s09	scroll up three
+s10	click Export PDF
+s11	click Share Link
+s12	click Archive
+s13	click Compose
+s14	click Refresh
+s15	click Mark Read
+s16	focus Search
+s17	type invoice
+s18	scroll down three
+s19	click Snooze
+s20	click Mute Thread

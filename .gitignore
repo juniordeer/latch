@@ -1,0 +1,7 @@
+/target/
+/dist/
+/models/
+/benchmarks/results/run-*/
+/benchmarks/speech/audio/
+.DS_Store
+*.log

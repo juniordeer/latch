@@ -1,0 +1,115 @@
+# Optional model evaluation
+
+Checked on **2026-12-27** against Hugging Face model-card metadata/API and crate metadata. Latch bundles **no** model weights. The default build is typed-command-only and downloads nothing.
+
+## Summary of decisions
+
+| Role | Choice | License | Runtime in Latch | Why |
+|---|---|---|---|---|
+| Push-to-talk ASR | **Whisper Tiny** (`ggml-tiny.en.bin`) via `whisper-rs 0.16.0` | Whisper models/code MIT (ggerganov/whisper.cpp; whisper-rs MIT) | In-process Rust FFI to whisper.cpp, built by `whisper-rs`; behind `whisper` feature | Small (77.7 MB), official Rust bindings, no separate service, already used by the app for PTT |
+| Vision fallback candidate A | **UI-TARS-2B-SFT** (`ByteDance-Seed/UI-TARS-2B-SFT`) | Apache-2.0 | Local `llama-server` (llama.cpp, Metal) on loopback | GUI-grounding specialist in the 2B class; GGUF + mmproj conversions exist; benchmark target required by the brief |
+| Vision fallback candidate B (current lightweight alternative) | **Qwen3-VL-2B-Instruct** (`Qwen/Qwen3-VL-2B-Instruct`) | Apache-2.0 | Local `llama-server` (llama.cpp, Metal) on loopback | Current 2B-class general VLM with an official GGUF + mmproj repo; Apache-2.0; same runtime as candidate A |
+| Vision runtime | **llama.cpp / Metal** (`llama-server` sidecar) | MIT | Separate local process, loopback HTTP | One runtime for both candidates; Metal on Apple Silicon; mature multimodal chat endpoint; Rust-reachable (see below) |
+
+**Ship rule:** vision is optional and off by default. It is only recommended if the benchmark shows a measurable gain on the same 20 tasks under the pre-registered gate. Until that benchmark is run on Apple Silicon, Latch ships typed-only.
+
+## Model cards and licenses (verified)
+
+### Whisper Tiny
+
+- Repository: <https://huggingface.co/ggerganov/whisper.cpp> (model card metadata: `license: mit`; default branch checked 2026-12-27).
+- File: `ggml-tiny.en.bin`, **77,704,715 bytes** (77.7 MB / 74.1 MiB), SHA-256 `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`.
+- `ggml-tiny.en.bin` is English-only; the multilingual `ggml-tiny.bin` is the same size if a non-English language is configured. The benchmark defaults to `en` and `.en`.
+- Crate: `whisper-rs 0.16.0` (MIT; wraps whisper.cpp; builds via CMake — `scripts/build-macos.sh --with-whisper` requires `cmake`). No Core ML converter/ANE path is enabled; the benchmark measures the default feature set of `whisper-rs`.
+- Why Tiny: the brief specifically asks to benchmark Whisper Tiny through `whisper-rs`. It is small enough to preload in the menu-bar app and to run locally with no service. Its accuracy on short command phrases (and failure modes such as “four” vs “for”, or “PDF” as letters) is exactly what the speech benchmark is meant to expose: `mean WER`, exact-match count, median/p95 latency, peak RSS and model bytes.
+
+### UI-TARS-2B-SFT
+
+- Repository: <https://huggingface.co/ByteDance-Seed/UI-TARS-2B-SFT>; metadata: `license: apache-2.0`, `pipeline_tag: image-text-to-text`, released 2025-01-20. The card describes a native GUI agent model trained for perception, grounding and action; its ScreenSpot v2 table reports 84.7 average for UI-TARS-2B (reported by the model card; not independently re-measured here).
+- Architecture: Qwen2-VL-family multimodal model, 2B class. The official repository ships Transformers weights, not GGUF. The card links GGUF variants, but the vision projector (`mmproj`) and ready-to-run llama.cpp conversion used here come from Apache-2.0 community repositories (both verified to contain the model and mmproj files on 2026-12-27):
+  - `bartowski/UI-TARS-2B-SFT-GGUF` (Apache-2.0): `UI-TARS-2B-SFT-Q4_K_M.gguf` + `mmproj-UI-TARS-2B-SFT-f16.gguf`
+  - `mradermacher/UI-TARS-2B-SFT-GGUF` (Apache-2.0): equivalent files (`UI-TARS-2B-SFT.Q4_K_M.gguf`, `UI-TARS-2B-SFT.mmproj-fp16.gguf`)
+- Latch's fetch script pins bartowski's files and SHA-256s them (see `scripts/fetch-models.sh`).
+- Grounding convention: UI-TARS uses action syntax such as `click(start_box='<|box_start|>(x,y)<|box_end|>')`. With the official grounding/computer-use parser (`model_type="qwen25vl"`, factor 1000) coordinates are interpreted as **0..1000 normalized**. Latch's prompt pins the 0..1000 convention and its parser extracts the first `(x, y)` pair, accepting extra `Thought:`/`Action:` text.
+- Apple Silicon runtime: no official MLX conversion was found in the model card or ByteDance repositories; an open feature request for official MLX support exists (<https://github.com/bytedance/UI-TARS/issues/193>). llama.cpp supports the Qwen2-VL architecture and the bartowski/mradermacher repos provide the matching `mmproj`, so **llama.cpp/Metal** is the supported local path used here.
+
+### Qwen3-VL-2B-Instruct (lightweight local alternative)
+
+- Repositories:
+  - <https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct> (`license: apache-2.0`, released 2025-09-15 per model card / 2025-10 model card update)
+  - Official GGUF: <https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF> (`license: apache-2.0`)
+- Files used:
+  - `Qwen3VL-2B-Instruct-Q4_K_M.gguf` — 1,107,409,952 bytes
+  - `mmproj-Qwen3VL-2B-Instruct-F16.gguf` — 819,394,848 bytes
+  - SHA-256s are pinned in `scripts/fetch-models.sh`.
+- License is Apache-2.0 for both the original model and the official GGUF repo, commercial use permitted with notice; weights are ungated (at check time).
+- Apple Silicon runtime: the official GGUF card explicitly lists llama.cpp/llama-server and Apple Silicon Metal among supported targets. MLX community conversions exist, but the same llama.cpp runtime can serve both candidates, so MLX was not selected.
+- Prompting: Latch asks for JSON only (`{"x":0-1000,"y":0-1000}`), with the same top-left origin, 0..1000 normalization, and “center of the requested control” instruction as the UI-TARS prompt. The parser accepts JSON (with code fences/prose), plain `(x, y)`, or UI-TARS-style action syntax, and rejects values outside 0..1000.
+
+### Why Qwen3-VL-2B-Instruct is the alternative (not a 3B/7B model)
+
+- It is in the same 2B weight class and disk range as UI-TARS-2B-SFT while being newer and officially packaged for llama.cpp with a vision projector.
+- Qwen2.5-VL-3B-Instruct has a larger footprint and the Hugging Face API listed no `license` field in its card metadata at check time; it predates the “current” 2025-09 Qwen3-VL line. Qwen3-VL-2B-Instruct is the cleaner, current, clearly Apache-2.0 2B choice.
+- UI-TARS-1.5-7B / UI-TARS-7B are 7B-class and roughly 4 GB quantized; they are a different footprint class and not “lightweight 2B” comparisons. They are not part of this benchmark.
+
+## Disk footprint (weights and projector only)
+
+| Model | Main weights | Vision projector | Total | Decimal | Binary |
+|---|---:|---:|---:|---:|---:|
+| UI-TARS-2B-SFT (Q4_K_M + f16 mmproj) | 1,117.3 MB | 1,331.7 MB | 2,448,975,904 B | 2.45 GB | 2.28 GiB |
+| Qwen3-VL-2B-Instruct (Q4_K_M + F16 mmproj) | 1,107.4 MB | 819.4 MB | 1,926,804,800 B | 1.93 GB | 1.79 GiB |
+| Whisper Tiny English (`ggml-tiny.en.bin`) | — | — | 77,704,715 B | 77.7 MB | 74.1 MiB |
+
+These are **model** sizes and are reported separately from the Latch app bundle size. `latch-bench run --model-size-path <dir>` computes the actual recursive directory size and writes it to the result JSON so a report never depends on hand-typed numbers. Shared system/cache files (e.g. llama.cpp binaries) are not included in model size; `llama-server` is an externally installed executable and is not bundled in `Latch.app`.
+
+## Runtime evaluation
+
+### llama.cpp / local `llama-server` (chosen)
+
+- **Apple Silicon support:** Metal backend is a first-class llama.cpp target; `llama-server` loads the Q4_K_M model and offloads layers with `-ngl 99` plus the multimodal projector (`--mmproj`). The benchmark script records `llama-server --version` and the server log.
+- **Rust compatibility:** llama.cpp has Rust bindings (`llama-cpp-2 0.1.161`, MIT OR Apache-2.0; `mtmd` feature exists alongside `llama-cpp-sys-2`). Latch's **app** does not link it: the benchmark uses the `llama-server` sidecar because it gives one OpenAI-compatible multimodal endpoint for both model families and avoids coupling the small app to a large C++ build. The sidecar is local only (`--host 127.0.0.1`), and its memory and disk are counted separately:
+  - **RSS:** `latch-bench run --model-server-pid <pid>` samples `/bin/ps -o rss= -p <pid>` every 20 ms for the duration of the 20-task run and records `peak_rss_model_server_kb` separately from `peak_rss_app_kb`.
+  - **Disk:** model files are measured via `--model-size-path`; the llama.cpp install is external and documented with its version. No GPU/Metal memory is claimed to be disjoint from process RSS on unified-memory Macs; report both process RSS figures and the combined working-set caveat from `report.md`.
+- **Why not an in-process Rust runtime for vision now?** The `llama-cpp-2` crate exposes `mtmd` types, but `llama-server` already handles model-specific chat templates, image preprocessing, sampling and context; wiring those manually is extra C++/Rust surface that does not change the benchmark question. If vision passes the gate, moving the inference behind `llama-cpp-2`/`mtmd` in-process is the natural next size reduction; the request/response boundary in `latch_core::vision` is deliberately a single function so that swap is local.
+- **Why not MLX / mlx-vlm?** MLX is Apple's array framework and is fast on Apple Silicon, but `mlx-vlm` is a Python package/service requiring a separate Python environment and model conversion. UI-TARS-2B-SFT has no official MLX conversion; using MLX would mean a second runtime/service just for Qwen3-VL and two different stacks to benchmark. It remains a reasonable later candidate if llama.cpp latency or accuracy fails the gate.
+
+### Memory accounting for a separate service
+
+Because `llama-server` is a separate process, a vision-enabled setup has two processes:
+
+1. `Latch.app` (menu-bar app, AX snapshots, overlay, PNG read/base64, HTTP client) — `peak_rss_app_kb`;
+2. `llama-server` (weights + projector + KV cache + vision encoder) — `peak_rss_model_server_kb`.
+
+`report.md` shows both columns and the model disk size; `gate.json` uses the model-server peak as a tie-breaker only after success rate, wrong-target rate and p95 latency. On unified memory, both processes share the same physical RAM; do not sum RSS as if it were a hardware requirement.
+
+### Expected (not measured) memory
+
+Weight files alone are 1.93 GB (Qwen3-VL) and 2.45 GB (UI-TARS), so a vision run cannot use less than that; KV cache, image tokens, Metal buffers and the OS add more. Latch intentionally does **not** quote a fabricated peak RSS: the harness measures it on the actual machine. For context, a 16 GB Apple Silicon Mac has enough unified memory to host either 2B-class model alongside the OS, while 8 GB machines are tight once the projector and KV cache are loaded. This is a sizing guideline, not a benchmark result.
+
+## What the vision gate must show
+
+The benchmark compares on the same 20 tasks:
+
+- Accessibility only (`--mode ax`);
+- Accessibility + UI-TARS-2B-SFT fallback;
+- Accessibility + Qwen3-VL-2B-Instruct fallback.
+
+A candidate passes only if all hold (implemented in `latch-bench gate`):
+
+1. success rate gain ≥ **10 percentage points** over AX-only;
+2. at least **2 extra successful tasks** out of 20;
+3. wrong-target rate increase ≤ **5 percentage points** (wrong target is an executed action on the wrong control, not a cancellation);
+4. p95 time to preview ≤ **6000 ms**.
+
+If several pass, choose the highest success rate; tie-break by lower wrong-target rate, lower p95 preview latency, lower model-server peak RSS, then smaller model files. If none pass, vision does not ship: the typed-only Accessibility build is the product, and the optional `vision` Cargo feature remains benchmark-only. The full criteria and metric definitions are in [BENCHMARK.md](BENCHMARK.md).
+
+## Push-to-talk decision
+
+Push-to-talk is kept optional behind `whisper` because it needs a 78 MB download, a CMake-built native dependency and microphone permission. It is valuable independent of the vision gate, but its benchmark must be read before claiming reliability on spoken commands: Whisper Tiny can mishear short words, and Latch never retries or guesses a fuzzy parse. Spoken text goes through the same strict parser; if ASR produces something that is not one of the four commands, the editor shows the parse error and no action is prepared. The reported `mean WER`, exact-match count, latency and RSS in `benchmarks/results/whisper-tiny.json` are the evidence for that trade-off.
+
+## Provenance and reproducibility notes
+
+- Model file SHA-256s in `scripts/fetch-models.sh` were taken from the Hugging Face tree API (`lfs.oid`) on 2026-12-27. Re-check upstream if a repository is updated.
+- Model repositories can change their README or files; pinning file names + hashes is why the fetch script is reproducible. Commit/ref pinning at the file level can be added by replacing `main` with a revision hash in the URLs.
+- Model cards do not replace legal review. Apache-2.0 requires keeping notices; MIT requires the copyright/permission notice. `Latch.app` ships neither model, so distribution of the app alone does not redistribute weights.
+- Third-party indexes disagree about UI-TARS-2B-SFT's exact parameter count (roughly 2.2–2.4 B). This does not affect disk sizes, which are measured from the actual files.

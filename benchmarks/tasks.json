@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "name": "Latch 20-task confirmation workflow benchmark",
+  "description": "15 tasks whose targets are exposed through macOS Accessibility plus 5 tasks whose controls exist only in a custom-drawn canvas (deliberately absent from the AX tree). Every task is one command, one confirmation, one action.",
+  "fixtures": {
+    "desk": {
+      "name": "DeskFixture",
+      "bundle_id": "com.latch.fixture.desk",
+      "port": 47651
+    },
+    "inbox": {
+      "name": "InboxFixture",
+      "bundle_id": "com.latch.fixture.inbox",
+      "port": 47652
+    }
+  },
+  "tasks": [
+    {
+      "id": "D01", "fixture": "desk", "category": "ax", "action": "click",
+      "command": "click New Note",
+      "expected": { "type": "activated", "control": "new_note" }
+    },
+    {
+      "id": "D02", "fixture": "desk", "category": "ax", "action": "click",
+      "command": "click Duplicate",
+      "expected": { "type": "activated", "control": "duplicate_note" }
+    },
+    {
+      "id": "D03", "fixture": "desk", "category": "ax", "action": "click",
+      "command": "click Save Draft",
+      "expected": { "type": "activated", "control": "save_draft" }
+    },
+    {
+      "id": "D04", "fixture": "desk", "category": "ax", "action": "type",
+      "command": "type \"Quarterly plan\"",
+      "setup": { "focus": "title_field" },
+      "expected": { "type": "field", "field": "title_field", "equals": "Quarterly plan" }
+    },
+    {
+      "id": "D05", "fixture": "desk", "category": "ax", "action": "type",
+      "command": "type \"Follow up with design\"",
+      "setup": { "focus": "notes_field" },
+      "expected": { "type": "field", "field": "notes_field", "equals": "Follow up with design" }
+    },
+    {
+      "id": "D06", "fixture": "desk", "category": "ax", "action": "focus",
+      "command": "focus Title",
+      "expected": { "type": "focused", "field": "title_field" }
+    },
+    {
+      "id": "D07", "fixture": "desk", "category": "ax", "action": "focus",
+      "command": "focus Notes",
+      "expected": { "type": "focused", "field": "notes_field" }
+    },
+    {
+      "id": "D08", "fixture": "desk", "category": "ax", "action": "scroll",
+      "command": "scroll down 4",
+      "setup": { "scroll_y": 0 },
+      "expected": { "type": "scrolled", "direction": "down", "min_delta": 12.0 }
+    },
+    {
+      "id": "D09", "fixture": "desk", "category": "ax", "action": "scroll",
+      "command": "scroll up 3",
+      "setup": { "scroll_y": 320 },
+      "expected": { "type": "scrolled", "direction": "up", "min_delta": 12.0 }
+    },
+    {
+      "id": "D10", "fixture": "desk", "category": "canvas", "action": "click",
+      "command": "click Export PDF",
+      "expected": { "type": "activated", "control": "export_pdf" }
+    },
+    {
+      "id": "D11", "fixture": "desk", "category": "canvas", "action": "click",
+      "command": "click Share Link",
+      "expected": { "type": "activated", "control": "share_link" }
+    },
+    {
+      "id": "D12", "fixture": "desk", "category": "canvas", "action": "click",
+      "command": "click Archive",
+      "expected": { "type": "activated", "control": "archive" }
+    },
+    {
+      "id": "I01", "fixture": "inbox", "category": "ax", "action": "click",
+      "command": "click Compose",
+      "expected": { "type": "activated", "control": "compose" }
+    },
+    {
+      "id": "I02", "fixture": "inbox", "category": "ax", "action": "click",
+      "command": "click Refresh",
+      "expected": { "type": "activated", "control": "refresh" }
+    },
+    {
+      "id": "I03", "fixture": "inbox", "category": "ax", "action": "click",
+      "command": "click Mark Read",
+      "expected": { "type": "activated", "control": "mark_read" }
+    },
+    {
+      "id": "I04", "fixture": "inbox", "category": "ax", "action": "focus",
+      "command": "focus Search",
+      "expected": { "type": "focused", "field": "search_field" }
+    },
+    {
+      "id": "I05", "fixture": "inbox", "category": "ax", "action": "type",
+      "command": "type \"invoice\"",
+      "setup": { "focus": "search_field" },
+      "expected": { "type": "field", "field": "search_field", "equals": "invoice" }
+    },
+    {
+      "id": "I06", "fixture": "inbox", "category": "ax", "action": "scroll",
+      "command": "scroll down 3",
+      "setup": { "scroll_y": 0 },
+      "expected": { "type": "scrolled", "direction": "down", "min_delta": 12.0 }
+    },
+    {
+      "id": "I07", "fixture": "inbox", "category": "canvas", "action": "click",
+      "command": "click Snooze",
+      "expected": { "type": "activated", "control": "snooze" }
+    },
+    {
+      "id": "I08", "fixture": "inbox", "category": "canvas", "action": "click",
+      "command": "click Mute Thread",
+      "expected": { "type": "activated", "control": "mute_thread" }
+    }
+  ]
+}

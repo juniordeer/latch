@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/latch-core",
+    "crates/latch-macos",
+    "crates/latch-app",
+    "crates/latch-bench",
+    "crates/latch-fixtures",
+]
+exclude = ["benchmarks/fixtures"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+latch-core = { path = "crates/latch-core" }
+latch-macos = { path = "crates/latch-macos" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.bench]
+inherits = "release"

@@ -1,0 +1,106 @@
+{
+  "engine": "whisper-rs / Whisper Tiny (ggml-tiny.en.bin)",
+  "audio_format": "16 kHz mono 16-bit PCM WAV, synthesized with macOS say (voice Samantha)",
+  "items": [
+    {
+      "id": "s01",
+      "reference": "click New Note",
+      "wav": "audio/s01.wav"
+    },
+    {
+      "id": "s02",
+      "reference": "click Duplicate",
+      "wav": "audio/s02.wav"
+    },
+    {
+      "id": "s03",
+      "reference": "click Save Draft",
+      "wav": "audio/s03.wav"
+    },
+    {
+      "id": "s04",
+      "reference": "type Quarterly plan",
+      "wav": "audio/s04.wav"
+    },
+    {
+      "id": "s05",
+      "reference": "type Follow up with design",
+      "wav": "audio/s05.wav"
+    },
+    {
+      "id": "s06",
+      "reference": "focus Title",
+      "wav": "audio/s06.wav"
+    },
+    {
+      "id": "s07",
+      "reference": "focus Notes",
+      "wav": "audio/s07.wav"
+    },
+    {
+      "id": "s08",
+      "reference": "scroll down four",
+      "wav": "audio/s08.wav"
+    },
+    {
+      "id": "s09",
+      "reference": "scroll up three",
+      "wav": "audio/s09.wav"
+    },
+    {
+      "id": "s10",
+      "reference": "click Export PDF",
+      "wav": "audio/s10.wav"
+    },
+    {
+      "id": "s11",
+      "reference": "click Share Link",
+      "wav": "audio/s11.wav"
+    },
+    {
+      "id": "s12",
+      "reference": "click Archive",
+      "wav": "audio/s12.wav"
+    },
+    {
+      "id": "s13",
+      "reference": "click Compose",
+      "wav": "audio/s13.wav"
+    },
+    {
+      "id": "s14",
+      "reference": "click Refresh",
+      "wav": "audio/s14.wav"
+    },
+    {
+      "id": "s15",
+      "reference": "click Mark Read",
+      "wav": "audio/s15.wav"
+    },
+    {
+      "id": "s16",
+      "reference": "focus Search",
+      "wav": "audio/s16.wav"
+    },
+    {
+      "id": "s17",
+      "reference": "type invoice",
+      "wav": "audio/s17.wav"
+    },
+    {
+      "id": "s18",
+      "reference": "scroll down three",
+      "wav": "audio/s18.wav"
+    },
+    {
+      "id": "s19",
+      "reference": "click Snooze",
+      "wav": "audio/s19.wav"
+    },
+    {
+      "id": "s20",
+      "reference": "click Mute Thread",
+      "wav": "audio/s20.wav"
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+[package]
+name = "latch-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Vision fallback protocol (loopback-only HTTP). No model runtime is linked;
+# screenshots are captured on demand and sent only to a local llama-server.
+vision = []
+# Push-to-talk capture + Whisper Tiny via whisper-rs. Requires cmake + a C++
+# toolchain and a local ggml model file at runtime.
+whisper = ["dep:cpal", "dep:whisper-rs"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+latch-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc = "0.2"
+global-hotkey = "0.11"
+cpal = { version = "0.15", optional = true }
+whisper-rs = { version = "0.16", optional = true }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityProtocols",
+    "NSAlert",
+    "NSApplication",
+    "NSAttributedString",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSStringDrawing",
+    "NSTextField",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSArray",
+    "NSAttributedString",
+    "NSBundle",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSThread",
+    "NSTimer",
+    "NSURL",
+    "NSValue",
+] }
+objc2-core-foundation = { version = "0.3.2", features = [
+    "CFArray",
+    "CFBase",
+    "CFCGTypes",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFURL",
+] }
+objc2-core-graphics = { version = "0.3.2", features = [
+    "CGColor",
+    "CGDirectDisplay",
+    "CGEvent",
+    "CGEventTypes",
+    "CGGeometry",
+    "CGWindow",
+    "CGRemoteOperation",
+] }
+objc2-quartz-core = { version = "0.3.2", features = ["CALayer"] }
+objc2-application-services = { version = "0.3.2", features = [
+    "AXUIElement",
+    "AXValue",
+    "AXValueConstants",
+    "AXError",
+    "AXConstants",
+    "AXNotificationConstants",
+] }
+block2 = "0.6.2"
